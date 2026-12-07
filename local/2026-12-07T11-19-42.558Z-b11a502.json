@@ -1,0 +1,791 @@
+{
+  "kind": "local",
+  "timestamp": "2026-12-07T11:19:28.929Z",
+  "base": {
+    "ref": "v2.0.6",
+    "sha": "4145032",
+    "path": "/home/runner/work/cf-optimized-xml-parser/cf-optimized-xml-parser/.bench/base/src/index.ts"
+  },
+  "candidate": {
+    "ref": "working tree",
+    "sha": "b11a502",
+    "path": "/home/runner/work/cf-optimized-xml-parser/cf-optimized-xml-parser/src/index.ts"
+  },
+  "shard": null,
+  "fixtures": [
+    "rss-ascii",
+    "rss-poison",
+    "rss-small",
+    "rss-crlf",
+    "svg",
+    "soap",
+    "s3-ascii",
+    "ooxml-ascii",
+    "sitemap",
+    "entities"
+  ],
+  "cpu": "AMD EPYC 9V74 80-Core Processor | AMD EPYC 7763 64-Core Processor | INTEL(R) XEON(R) PLATINUM 8573C | AMD EPYC 9V45 96-Core Processor",
+  "affinity": "1-3",
+  "metricVersion": 2,
+  "timing": "thread-cpu",
+  "bundleHash": "d39ffbe808e5, 6096c35c036f",
+  "coldBundleHash": "0622ad5f1d79, ffa3a872c341",
+  "workerd": "1.20260815.1",
+  "flags": "--no-concurrent-recompilation --no-concurrent-sparkplug --no-maglev-build-code-on-background --no-maglev-deopt-data-on-background --no-lazy-compile-dispatcher --no-parallel-compile-tasks-for-eager-toplevel --no-parallel-compile-tasks-for-lazy",
+  "compatibilityDate": "2026-08-01",
+  "rows": [
+    {
+      "metric": "total-100",
+      "fixture": "rss-ascii",
+      "unit": "ms",
+      "base": 53.33142460416668,
+      "cand": 53.49872025781249,
+      "changePct": 0.2205611819808162,
+      "lowPct": -0.4437962992911548,
+      "highPct": 0.8893520470753202,
+      "halfWidthPct": 0.6651072048707407,
+      "thresholdPct": 3,
+      "improvementPct": 2,
+      "gated": true,
+      "status": "same",
+      "isolates": 640,
+      "batches": 32,
+      "shape": {
+        "length": 113798,
+        "twoByte": false
+      },
+      "timing": "thread-cpu",
+      "breakdown": {
+        "base": {
+          "first": 2.2726156265625,
+          "early": 1.2621992305555558,
+          "later": 0.4450633960416666
+        },
+        "cand": {
+          "first": 2.2744783265625,
+          "early": 1.2598781296875001,
+          "later": 0.44683137838541664
+        }
+      },
+      "detail": "AMD -0.0% (14) · Intel +2.0% (2)",
+      "detailLabel": "by CPU vendor (runners)"
+    },
+    {
+      "metric": "total-100",
+      "fixture": "rss-poison",
+      "unit": "ms",
+      "base": 56.11555102083332,
+      "cand": 56.355763802083324,
+      "changePct": 0.5484909577934793,
+      "lowPct": -0.4654837345750007,
+      "highPct": 1.5727951792071426,
+      "halfWidthPct": 1.0135800619015423,
+      "thresholdPct": 3,
+      "improvementPct": 2,
+      "gated": true,
+      "status": "same",
+      "isolates": 640,
+      "batches": 32,
+      "shape": {
+        "length": 113798,
+        "twoByte": true
+      },
+      "timing": "thread-cpu",
+      "breakdown": {
+        "base": {
+          "first": 2.5596240406250006,
+          "early": 1.2847016826388884,
+          "later": 0.4692069118229165
+        },
+        "cand": {
+          "first": 2.5635585703125003,
+          "early": 1.2884903928819444,
+          "later": 0.471128763472222
+        }
+      },
+      "detail": "AMD +0.5% (14) · Intel +0.9% (2)",
+      "detailLabel": "by CPU vendor (runners)"
+    },
+    {
+      "metric": "total-100",
+      "fixture": "rss-small",
+      "unit": "ms",
+      "base": 8.890352458333334,
+      "cand": 8.855174542534723,
+      "changePct": -0.22101133948043694,
+      "lowPct": -2.4755331564652594,
+      "highPct": 2.085629384561982,
+      "halfWidthPct": 2.2856327781321797,
+      "thresholdPct": 3,
+      "improvementPct": 2,
+      "gated": true,
+      "status": "same",
+      "isolates": 3840,
+      "batches": 96,
+      "shape": {
+        "length": 3478,
+        "twoByte": false
+      },
+      "timing": "thread-cpu",
+      "breakdown": {
+        "base": {
+          "first": 1.2386799411458336,
+          "early": 0.43226031056134234,
+          "later": 0.04425640622685184
+        },
+        "cand": {
+          "first": 1.2360271041666668,
+          "early": 0.4319108379918981,
+          "later": 0.04379480650173609
+        }
+      },
+      "detail": "AMD +0.1% (14) · Intel -1.8% (2)",
+      "detailLabel": "by CPU vendor (runners)"
+    },
+    {
+      "metric": "total-100",
+      "fixture": "rss-crlf",
+      "unit": "ms",
+      "base": 55.262903161458325,
+      "cand": 55.40472605989583,
+      "changePct": 0.22631900297831464,
+      "lowPct": -0.46633619523482883,
+      "highPct": 0.9237943917207225,
+      "halfWidthPct": 0.6934957807411102,
+      "thresholdPct": 3,
+      "improvementPct": 2,
+      "gated": true,
+      "status": "same",
+      "isolates": 640,
+      "batches": 32,
+      "shape": {
+        "length": 115158,
+        "twoByte": false
+      },
+      "timing": "thread-cpu",
+      "breakdown": {
+        "base": {
+          "first": 2.3341693374999997,
+          "early": 1.3228350154513888,
+          "later": 0.4592416663368055
+        },
+        "cand": {
+          "first": 2.3329861921874993,
+          "early": 1.321581868229167,
+          "later": 0.4597699014583334
+        }
+      },
+      "detail": "AMD +0.1% (14) · Intel +1.1% (2)",
+      "detailLabel": "by CPU vendor (runners)"
+    },
+    {
+      "metric": "total-100",
+      "fixture": "svg",
+      "unit": "ms",
+      "base": 80.18541879687503,
+      "cand": 80.20763653124999,
+      "changePct": 0.026672421483620035,
+      "lowPct": -0.6161408724814965,
+      "highPct": 0.6736434220876886,
+      "halfWidthPct": 0.6447201847995132,
+      "thresholdPct": 3,
+      "improvementPct": 2,
+      "gated": true,
+      "status": "same",
+      "isolates": 640,
+      "batches": 32,
+      "shape": {
+        "length": 135212,
+        "twoByte": false
+      },
+      "timing": "thread-cpu",
+      "breakdown": {
+        "base": {
+          "first": 4.209080715624999,
+          "early": 3.9522274994791666,
+          "later": 0.4550517196875
+        },
+        "cand": {
+          "first": 4.190546259375001,
+          "early": 3.941134455555556,
+          "later": 0.45437805210069443
+        }
+      },
+      "detail": "AMD +0.0% (14) · Intel +0.0% (2)",
+      "detailLabel": "by CPU vendor (runners)"
+    },
+    {
+      "metric": "total-100",
+      "fixture": "soap",
+      "unit": "ms",
+      "base": 61.328352656250004,
+      "cand": 61.44298250520832,
+      "changePct": 0.22974791421241925,
+      "lowPct": -0.4618364146863563,
+      "highPct": 0.9261373235622594,
+      "halfWidthPct": 0.6923961035183834,
+      "thresholdPct": 3,
+      "improvementPct": 2,
+      "gated": true,
+      "status": "same",
+      "isolates": 640,
+      "batches": 32,
+      "shape": {
+        "length": 107370,
+        "twoByte": false
+      },
+      "timing": "thread-cpu",
+      "breakdown": {
+        "base": {
+          "first": 3.4135310015625,
+          "early": 2.9613056182291655,
+          "later": 0.35274293703124987
+        },
+        "cand": {
+          "first": 3.40985531875,
+          "early": 2.955466942361111,
+          "later": 0.35259059324652775
+        }
+      },
+      "detail": "AMD +0.2% (14) · Intel +0.3% (2)",
+      "detailLabel": "by CPU vendor (runners)"
+    },
+    {
+      "metric": "total-100",
+      "fixture": "s3-ascii",
+      "unit": "ms",
+      "base": 54.020749692708335,
+      "cand": 53.80668839062499,
+      "changePct": -0.3940680875731961,
+      "lowPct": -1.173463934828578,
+      "highPct": 0.39147446795413376,
+      "halfWidthPct": 0.7855648618189714,
+      "thresholdPct": 3,
+      "improvementPct": 2,
+      "gated": true,
+      "status": "same",
+      "isolates": 640,
+      "batches": 32,
+      "shape": {
+        "length": 101228,
+        "twoByte": false
+      },
+      "timing": "thread-cpu",
+      "breakdown": {
+        "base": {
+          "first": 3.3685246390624997,
+          "early": 2.636362690972222,
+          "later": 0.30546231437499993
+        },
+        "cand": {
+          "first": 3.3712155265624992,
+          "early": 2.6290732335069444,
+          "later": 0.3041734878993055
+        }
+      },
+      "detail": "AMD -0.2% (14) · Intel -2.0% (2)",
+      "detailLabel": "by CPU vendor (runners)"
+    },
+    {
+      "metric": "total-100",
+      "fixture": "ooxml-ascii",
+      "unit": "ms",
+      "base": 67.36013875,
+      "cand": 67.40017678645833,
+      "changePct": 0.08875661246230404,
+      "lowPct": -0.34798004374381186,
+      "highPct": 0.5274073182476968,
+      "halfWidthPct": 0.43730554340931094,
+      "thresholdPct": 3,
+      "improvementPct": 2,
+      "gated": true,
+      "status": "same",
+      "isolates": 640,
+      "batches": 32,
+      "shape": {
+        "length": 86940,
+        "twoByte": false
+      },
+      "timing": "thread-cpu",
+      "breakdown": {
+        "base": {
+          "first": 3.6156277968750015,
+          "early": 3.0695351121527787,
+          "later": 0.40756194328125006
+        },
+        "cand": {
+          "first": 3.6108679359375,
+          "early": 3.058587447916667,
+          "later": 0.4062523017534723
+        }
+      },
+      "detail": "AMD +0.1% (14) · Intel -0.1% (2)",
+      "detailLabel": "by CPU vendor (runners)"
+    },
+    {
+      "metric": "total-100",
+      "fixture": "sitemap",
+      "unit": "ms",
+      "base": 63.859654802083334,
+      "cand": 63.812353304687505,
+      "changePct": -0.09549227386146386,
+      "lowPct": -0.6851023396613254,
+      "highPct": 0.49761817343083603,
+      "halfWidthPct": 0.5919254996652745,
+      "thresholdPct": 3,
+      "improvementPct": 2,
+      "gated": true,
+      "status": "same",
+      "isolates": 640,
+      "batches": 32,
+      "shape": {
+        "length": 106090,
+        "twoByte": false
+      },
+      "timing": "thread-cpu",
+      "breakdown": {
+        "base": {
+          "first": 4.026471225000001,
+          "early": 2.8926290435763886,
+          "later": 0.3801386007465277
+        },
+        "cand": {
+          "first": 4.0098092234375,
+          "early": 2.8888862130208333,
+          "later": 0.37853780749999993
+        }
+      },
+      "detail": "AMD -0.2% (14) · Intel +0.3% (2)",
+      "detailLabel": "by CPU vendor (runners)"
+    },
+    {
+      "metric": "total-100",
+      "fixture": "entities",
+      "unit": "ms",
+      "base": 66.164414734375,
+      "cand": 66.24614367708334,
+      "changePct": 0.19161365540025788,
+      "lowPct": -0.6423138377082194,
+      "highPct": 1.0325404566712049,
+      "halfWidthPct": 0.8358255912216062,
+      "thresholdPct": 3,
+      "improvementPct": 2,
+      "gated": true,
+      "status": "same",
+      "isolates": 640,
+      "batches": 32,
+      "shape": {
+        "length": 124824,
+        "twoByte": false
+      },
+      "timing": "thread-cpu",
+      "breakdown": {
+        "base": {
+          "first": 3.0551956687499997,
+          "early": 1.9120640564236115,
+          "later": 0.5148816136979167
+        },
+        "cand": {
+          "first": 3.0580679640625004,
+          "early": 1.9150871467013888,
+          "later": 0.5153186277256946
+        }
+      },
+      "detail": "AMD +0.2% (14) · Intel +0.0% (2)",
+      "detailLabel": "by CPU vendor (runners)"
+    },
+    {
+      "metric": "warm",
+      "fixture": "rss-ascii",
+      "unit": "µs",
+      "base": 149.0953790757423,
+      "cand": 147.71967000579687,
+      "changePct": -0.705060781716671,
+      "lowPct": -2.039454202164892,
+      "highPct": 0.6475094035303997,
+      "halfWidthPct": 1.353021426292661,
+      "thresholdPct": 5,
+      "improvementPct": 3,
+      "gated": true,
+      "status": "same",
+      "isolates": 16,
+      "timing": "thread-cpu",
+      "detail": "AMD -0.6% (14) · Intel -1.0% (2)",
+      "detailLabel": "by CPU vendor (runners)"
+    },
+    {
+      "metric": "warm",
+      "fixture": "rss-poison",
+      "unit": "µs",
+      "base": 171.58659516350733,
+      "cand": 170.9415203656593,
+      "changePct": -0.38139368657683637,
+      "lowPct": -1.3993362065616188,
+      "highPct": 0.6470579611777438,
+      "halfWidthPct": 1.0271144334728644,
+      "thresholdPct": 5,
+      "improvementPct": 3,
+      "gated": true,
+      "status": "same",
+      "isolates": 16,
+      "timing": "thread-cpu",
+      "detail": "AMD -0.2% (14) · Intel -1.3% (2)",
+      "detailLabel": "by CPU vendor (runners)"
+    },
+    {
+      "metric": "warm",
+      "fixture": "rss-small",
+      "unit": "µs",
+      "base": 5.769737497813958,
+      "cand": 5.742537015112413,
+      "changePct": -0.3505743515958004,
+      "lowPct": -1.8244312885914438,
+      "highPct": 1.1454088057950118,
+      "halfWidthPct": 1.490144110245567,
+      "thresholdPct": 5,
+      "improvementPct": 3,
+      "gated": true,
+      "status": "same",
+      "isolates": 16,
+      "timing": "thread-cpu",
+      "detail": "AMD -0.4% (14) · Intel +0.0% (2)",
+      "detailLabel": "by CPU vendor (runners)"
+    },
+    {
+      "metric": "warm",
+      "fixture": "rss-crlf",
+      "unit": "µs",
+      "base": 155.10017444252864,
+      "cand": 152.6544946984832,
+      "changePct": -1.2748307166440043,
+      "lowPct": -2.663854964235146,
+      "highPct": 0.13401544149935773,
+      "halfWidthPct": 1.416999548364506,
+      "thresholdPct": 5,
+      "improvementPct": 3,
+      "gated": true,
+      "status": "same",
+      "isolates": 16,
+      "timing": "thread-cpu",
+      "detail": "AMD -1.2% (14) · Intel -1.5% (2)",
+      "detailLabel": "by CPU vendor (runners)"
+    },
+    {
+      "metric": "warm",
+      "fixture": "svg",
+      "unit": "µs",
+      "base": 374.76387720883685,
+      "cand": 378.1342982350651,
+      "changePct": 0.4769063425347664,
+      "lowPct": -1.6859695238708006,
+      "highPct": 2.6873647563226744,
+      "halfWidthPct": 2.1762882832421173,
+      "thresholdPct": 5,
+      "improvementPct": 3,
+      "gated": true,
+      "status": "same",
+      "isolates": 16,
+      "timing": "thread-cpu",
+      "detail": "AMD +0.7% (14) · Intel -0.5% (2)",
+      "detailLabel": "by CPU vendor (runners)"
+    },
+    {
+      "metric": "warm",
+      "fixture": "soap",
+      "unit": "µs",
+      "base": 270.1587295750591,
+      "cand": 271.7470919395225,
+      "changePct": 0.3277636216450386,
+      "lowPct": -1.7423740237337948,
+      "highPct": 2.441515895692503,
+      "halfWidthPct": 2.0851107252846504,
+      "thresholdPct": 5,
+      "improvementPct": 3,
+      "gated": true,
+      "status": "same",
+      "isolates": 16,
+      "timing": "thread-cpu",
+      "detail": "AMD +0.1% (14) · Intel +2.1% (2)",
+      "detailLabel": "by CPU vendor (runners)"
+    },
+    {
+      "metric": "warm",
+      "fixture": "s3-ascii",
+      "unit": "µs",
+      "base": 209.472615957451,
+      "cand": 207.33188882969503,
+      "changePct": -0.8566893244825513,
+      "lowPct": -2.8415108136309764,
+      "highPct": 1.1686794845838344,
+      "halfWidthPct": 2.0224210140306953,
+      "thresholdPct": 5,
+      "improvementPct": 3,
+      "gated": true,
+      "status": "same",
+      "isolates": 16,
+      "timing": "thread-cpu",
+      "detail": "AMD -1.0% (14) · Intel +0.1% (2)",
+      "detailLabel": "by CPU vendor (runners)"
+    },
+    {
+      "metric": "warm",
+      "fixture": "ooxml-ascii",
+      "unit": "µs",
+      "base": 313.0191742531471,
+      "cand": 309.00261247411623,
+      "changePct": -1.3622868910585062,
+      "lowPct": -2.87487004593705,
+      "highPct": 0.1738525545709857,
+      "halfWidthPct": 1.5454142763533352,
+      "thresholdPct": 5,
+      "improvementPct": 3,
+      "gated": true,
+      "status": "same",
+      "isolates": 16,
+      "timing": "thread-cpu",
+      "detail": "AMD -1.0% (14) · Intel -3.5% (2)",
+      "detailLabel": "by CPU vendor (runners)"
+    },
+    {
+      "metric": "warm",
+      "fixture": "sitemap",
+      "unit": "µs",
+      "base": 265.14170024027584,
+      "cand": 265.2292946033436,
+      "changePct": 0.06376454541092702,
+      "lowPct": -1.4328083630087751,
+      "highPct": 1.5830603338581328,
+      "halfWidthPct": 1.5069734336740137,
+      "thresholdPct": 5,
+      "improvementPct": 3,
+      "gated": true,
+      "status": "same",
+      "isolates": 16,
+      "timing": "thread-cpu",
+      "detail": "AMD +0.1% (14) · Intel +0.0% (2)",
+      "detailLabel": "by CPU vendor (runners)"
+    },
+    {
+      "metric": "warm",
+      "fixture": "entities",
+      "unit": "µs",
+      "base": 281.05363771792065,
+      "cand": 283.8889619075817,
+      "changePct": 0.8869084861180321,
+      "lowPct": -0.5215147437734546,
+      "highPct": 2.3152722688776883,
+      "halfWidthPct": 1.4059242448892617,
+      "thresholdPct": 5,
+      "improvementPct": 3,
+      "gated": true,
+      "status": "same",
+      "isolates": 16,
+      "timing": "thread-cpu",
+      "detail": "AMD +0.9% (14) · Intel +0.7% (2)",
+      "detailLabel": "by CPU vendor (runners)"
+    },
+    {
+      "metric": "memory",
+      "fixture": "rss-ascii",
+      "unit": "KB",
+      "base": 76.109375,
+      "cand": 73.75390625,
+      "changePct": -3.0948470539930217,
+      "gated": false,
+      "status": "info"
+    },
+    {
+      "metric": "memory",
+      "fixture": "rss-poison",
+      "unit": "KB",
+      "base": 73.72265625,
+      "cand": 73.72265625,
+      "changePct": 0,
+      "gated": false,
+      "status": "info"
+    },
+    {
+      "metric": "memory",
+      "fixture": "rss-small",
+      "unit": "KB",
+      "base": 2.74609375,
+      "cand": 2.74609375,
+      "changePct": 0,
+      "gated": false,
+      "status": "info"
+    },
+    {
+      "metric": "memory",
+      "fixture": "rss-crlf",
+      "unit": "KB",
+      "base": 73.60546875,
+      "cand": 73.51171875,
+      "changePct": -0.12736825346282288,
+      "gated": false,
+      "status": "info"
+    },
+    {
+      "metric": "memory",
+      "fixture": "svg",
+      "unit": "KB",
+      "base": 218.99609375,
+      "cand": 218.99609375,
+      "changePct": 0,
+      "gated": false,
+      "status": "info"
+    },
+    {
+      "metric": "memory",
+      "fixture": "soap",
+      "unit": "KB",
+      "base": 191.51953125,
+      "cand": 191.51953125,
+      "changePct": 0,
+      "gated": false,
+      "status": "info"
+    },
+    {
+      "metric": "memory",
+      "fixture": "s3-ascii",
+      "unit": "KB",
+      "base": 130.25,
+      "cand": 130.25,
+      "changePct": 0,
+      "gated": false,
+      "status": "info"
+    },
+    {
+      "metric": "memory",
+      "fixture": "ooxml-ascii",
+      "unit": "KB",
+      "base": 219.96875,
+      "cand": 219.96875,
+      "changePct": 0,
+      "gated": false,
+      "status": "info"
+    },
+    {
+      "metric": "memory",
+      "fixture": "sitemap",
+      "unit": "KB",
+      "base": 190.02734375,
+      "cand": 190.12109375,
+      "changePct": 0.0493350052418462,
+      "gated": false,
+      "status": "info"
+    },
+    {
+      "metric": "memory",
+      "fixture": "entities",
+      "unit": "KB",
+      "base": 274.98828125,
+      "cand": 274.98828125,
+      "changePct": 0,
+      "gated": false,
+      "status": "info"
+    }
+  ],
+  "notes": [
+    "Measured on 16 runners in parallel (14 AMD, 2 Intel), every fixture on every runner, base and candidate paired on each: AMD EPYC 9V74 80-Core Processor; AMD EPYC 7763 64-Core Processor; INTEL(R) XEON(R) PLATINUM 8573C; AMD EPYC 9V45 96-Core Processor."
+  ],
+  "accepted": false,
+  "regressions": 0,
+  "shards": [
+    {
+      "shard": "1/16",
+      "cpu": "AMD EPYC 9V74 80-Core Processor",
+      "affinity": "1-3",
+      "bundleHash": "d39ffbe808e5, 6096c35c036f"
+    },
+    {
+      "shard": "10/16",
+      "cpu": "AMD EPYC 7763 64-Core Processor",
+      "affinity": "1-3",
+      "bundleHash": "d39ffbe808e5, 6096c35c036f"
+    },
+    {
+      "shard": "11/16",
+      "cpu": "INTEL(R) XEON(R) PLATINUM 8573C",
+      "affinity": "1-3",
+      "bundleHash": "d39ffbe808e5, 6096c35c036f"
+    },
+    {
+      "shard": "12/16",
+      "cpu": "AMD EPYC 9V45 96-Core Processor",
+      "affinity": "1-3",
+      "bundleHash": "d39ffbe808e5, 6096c35c036f"
+    },
+    {
+      "shard": "13/16",
+      "cpu": "AMD EPYC 7763 64-Core Processor",
+      "affinity": "1-3",
+      "bundleHash": "d39ffbe808e5, 6096c35c036f"
+    },
+    {
+      "shard": "14/16",
+      "cpu": "AMD EPYC 9V45 96-Core Processor",
+      "affinity": "1-3",
+      "bundleHash": "d39ffbe808e5, 6096c35c036f"
+    },
+    {
+      "shard": "15/16",
+      "cpu": "AMD EPYC 7763 64-Core Processor",
+      "affinity": "1-3",
+      "bundleHash": "d39ffbe808e5, 6096c35c036f"
+    },
+    {
+      "shard": "16/16",
+      "cpu": "AMD EPYC 9V45 96-Core Processor",
+      "affinity": "1-3",
+      "bundleHash": "d39ffbe808e5, 6096c35c036f"
+    },
+    {
+      "shard": "2/16",
+      "cpu": "AMD EPYC 7763 64-Core Processor",
+      "affinity": "1-3",
+      "bundleHash": "d39ffbe808e5, 6096c35c036f"
+    },
+    {
+      "shard": "3/16",
+      "cpu": "AMD EPYC 9V74 80-Core Processor",
+      "affinity": "1-3",
+      "bundleHash": "d39ffbe808e5, 6096c35c036f"
+    },
+    {
+      "shard": "4/16",
+      "cpu": "AMD EPYC 7763 64-Core Processor",
+      "affinity": "1-3",
+      "bundleHash": "d39ffbe808e5, 6096c35c036f"
+    },
+    {
+      "shard": "5/16",
+      "cpu": "INTEL(R) XEON(R) PLATINUM 8573C",
+      "affinity": "1-3",
+      "bundleHash": "d39ffbe808e5, 6096c35c036f"
+    },
+    {
+      "shard": "6/16",
+      "cpu": "AMD EPYC 9V74 80-Core Processor",
+      "affinity": "1-3",
+      "bundleHash": "d39ffbe808e5, 6096c35c036f"
+    },
+    {
+      "shard": "7/16",
+      "cpu": "AMD EPYC 9V74 80-Core Processor",
+      "affinity": "1-3",
+      "bundleHash": "d39ffbe808e5, 6096c35c036f"
+    },
+    {
+      "shard": "8/16",
+      "cpu": "AMD EPYC 9V74 80-Core Processor",
+      "affinity": "1-3",
+      "bundleHash": "d39ffbe808e5, 6096c35c036f"
+    },
+    {
+      "shard": "9/16",
+      "cpu": "AMD EPYC 9V45 96-Core Processor",
+      "affinity": "1-3",
+      "bundleHash": "d39ffbe808e5, 6096c35c036f"
+    }
+  ]
+}
