@@ -84,6 +84,13 @@ export function candidateInfo() {
  * /run parses the fixture n times and returns the isolate id, the isolate's request index, how
  * many parses of this variant and fixture the isolate ran before, and the in-Worker ms (it only advances
  * locally; deployed Workers freeze the clock, so the remote client uses tail cpuTime instead).
+ *
+ * A variant may come with `prepare(input)`, as a `prepare` property of the exported function or
+ * a `prepare` export of its module: then the function under test gets its result instead of the
+ * input (serializers get a parsed tree). It runs once per isolate, variant and
+ * fixture, on that variant's first request for the fixture, before the timer starts; callers
+ * send that first request with count=0 (cold isolates do, and measureWarm primes each variant),
+ * so its CPU stays out of the samples. Parse variants export no `prepare` and are unchanged.
  */
 export function benchWorkerSource(variants, { warmup = false } = {}) {
   // With warmup, each variant's warmup() (if it exports one) runs at module scope, as the README
@@ -95,16 +102,21 @@ export function benchWorkerSource(variants, { warmup = false } = {}) {
     .map(
       (variant, index) =>
         `import * as m${index} from ${JSON.stringify(variant.path)};\n` +
-        `const v${index} = m${index}[${JSON.stringify(variant.exportName ?? "parse")}];` +
+        `const v${index} = m${index}[${JSON.stringify(variant.exportName ?? "parse")}];\n` +
+        `const p${index} = typeof v${index}?.prepare === "function" ? v${index}.prepare : typeof m${index}.prepare === "function" ? m${index}.prepare : null;` +
         (warmup ? `\nif (typeof m${index}.warmup === "function") m${index}.warmup();` : ""),
     )
     .join("\n");
   const table = variants
     .map((variant, index) => `${JSON.stringify(variant.key)}: v${index}`)
     .join(", ");
+  const prepareTable = variants
+    .map((variant, index) => `${JSON.stringify(variant.key)}: p${index}`)
+    .join(", ");
   return `${imports}
 import { MATRIX } from ${JSON.stringify(FIXTURES_MODULE)};
 const VARIANTS = { ${table} };
+const PREPARE = { ${prepareTable} };
 const inputs = new Map();
 const parsesByVariant = new Map();
 let isolate;
@@ -127,7 +139,7 @@ async function input(name, kind) {
         if (value.charCodeAt(index) > 255) { twoByte = true; break; }
       }
     }
-    entry = { value, length: value.length, twoByte };
+    entry = { value, length: value.length, twoByte, prepared: new Map() };
     inputs.set(key, entry);
   }
   return entry;
@@ -154,8 +166,17 @@ export default {
     const counter = key + ":" + url.searchParams.get("fixture");
     const parsesBefore = parsesByVariant.get(counter) ?? 0;
     try {
+      let argument = entry.value;
+      const prepare = PREPARE[key];
+      if (prepare) {
+        argument = entry.prepared.get(key);
+        if (argument === undefined) {
+          argument = prepare(entry.value);
+          entry.prepared.set(key, argument);
+        }
+      }
       const start = performance.now();
-      for (let run = 0; run < count; run++) sink = parse(entry.value);
+      for (let run = 0; run < count; run++) sink = parse(argument);
       const ms = performance.now() - start;
       if (count > 0) parsesByVariant.set(counter, parsesBefore + count);
       return Response.json({ isolate, index, parsesBefore, ms, length: entry.length, twoByte: entry.twoByte, result: typeof sink });
@@ -340,6 +361,10 @@ export async function measureWarm({
       return cpuNs ? (cpuNs() - before) / 1e6 - overheadMs[index] : body.ms;
     };
     for (const fixture of fixtures) {
+      // A variant's first request for a fixture runs its prepare() (if any); keep it untimed.
+      for (const { name } of workers) {
+        for (const key of keys) await workerd.call(name, { v: key, fixture, count: 0, input });
+      }
       const random = mulberry32(
         [...fixture].reduce((hash, char) => Math.imul(hash, 31) + char.codePointAt(0), 7),
       );
@@ -387,17 +412,33 @@ export async function measureMemory({ variants, fixtures, port = 9250 }) {
   const imports = variants
     .map(
       (variant, index) =>
-        `import { ${variant.exportName ?? "parse"} as v${index} } from ${JSON.stringify(variant.path)};`,
+        `import * as m${index} from ${JSON.stringify(variant.path)};\n` +
+        `const v${index} = m${index}[${JSON.stringify(variant.exportName ?? "parse")}];\n` +
+        `const p${index} = typeof v${index}?.prepare === "function" ? v${index}.prepare : typeof m${index}.prepare === "function" ? m${index}.prepare : null;`,
     )
     .join("\n");
   const table = variants
     .map((variant, index) => `${JSON.stringify(variant.key)}: v${index}`)
     .join(", ");
+  const prepareTable = variants
+    .map((variant, index) => `${JSON.stringify(variant.key)}: p${index}`)
+    .join(", ");
+  // With prepare(), the prepared value (a tree) is built on the first call and kept, so it is
+  // part of the heap before the measured call: only the result (the output string) is counted.
   const script = await bundleWorker(`${imports}
 import { MATRIX } from ${JSON.stringify(FIXTURES_MODULE)};
 const VARIANTS = { ${table} };
+const PREPARE = { ${prepareTable} };
 let input = null;
 let tree = null;
+const prepared = new Map();
+function argument(key) {
+  const prepare = PREPARE[key];
+  if (!prepare) return input;
+  let value = prepared.get(key);
+  if (value === undefined) { value = prepare(input); prepared.set(key, value); }
+  return value;
+}
 function settle() { gc(); gc(); }
 export default {
   async fetch(request) {
@@ -405,11 +446,11 @@ export default {
     const path = url.pathname;
     if (path === "/load") {
       input = await new Response(MATRIX[url.searchParams.get("fixture")]()).text();
-      tree = null; settle(); return new Response(String(input.length));
+      tree = null; prepared.clear(); settle(); return new Response(String(input.length));
     }
     if (path === "/drop") { tree = null; settle(); return new Response("ok"); }
-    if (path === "/clear") { input = null; tree = null; settle(); return new Response("ok"); }
-    try { tree = VARIANTS[url.searchParams.get("v")](input); } catch (error) { return new Response(String(error), { status: 500 }); }
+    if (path === "/clear") { input = null; tree = null; prepared.clear(); settle(); return new Response("ok"); }
+    try { const key = url.searchParams.get("v"); tree = VARIANTS[key](argument(key)); } catch (error) { return new Response(String(error), { status: 500 }); }
     settle();
     return new Response("ok");
   },
