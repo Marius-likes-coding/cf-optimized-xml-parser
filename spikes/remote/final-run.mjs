@@ -5,6 +5,8 @@
  * deployed Worker. Deploy spikes/remote/final-worker.ts first:
  *   npx wrangler deploy --config spikes/remote/final.toml --define WARM:0   (or WARM:1)
  *   BENCH_URL=https://… OUT=result.json node spikes/remote/final-run.mjs
+ * S6d (serializer) reuses it: ENDPOINT=/serialize with spikes/remote/serialize-worker.ts; PLAN
+ * overrides the request plan as "code:fixture:input:n,…".
  */
 import { spawn } from "node:child_process";
 import { randomUUID } from "node:crypto";
@@ -14,15 +16,21 @@ const base = (process.env.BENCH_URL ?? "").replace(/\/$/, "");
 if (!base) throw new Error("set BENCH_URL");
 const pace = Number(process.env.PACE_MS ?? "1000");
 /** [code, fixture, input, parses] in request order. */
-const plan = [
-  ["R", "rss-ascii", "string", 40],
-  ["S", "svg", "string", 25],
-  ["P", "soap", "string", 15],
-  ["O", "ooxml-cjk", "string", 15],
-  ["B", "s3-ascii", "bytes", 15],
-  ["C", "rss-crlf", "string", 15],
-  ["E", "entities", "string", 15],
-];
+const endpoint = process.env.ENDPOINT ?? "/parse";
+const plan = process.env.PLAN
+  ? process.env.PLAN.split(",").map((item) => {
+      const [code, fixture, input, n] = item.split(":");
+      return [code, fixture, input, Number(n)];
+    })
+  : [
+      ["R", "rss-ascii", "string", 40],
+      ["S", "svg", "string", 25],
+      ["P", "soap", "string", 15],
+      ["O", "ooxml-cjk", "string", 15],
+      ["B", "s3-ascii", "bytes", 15],
+      ["C", "rss-crlf", "string", 15],
+      ["E", "entities", "string", 15],
+    ];
 const runId = randomUUID().slice(0, 8);
 let sequence = 0;
 
@@ -103,7 +111,7 @@ try {
   const rows = [];
   for (const [code, fixture, input, n] of plan) {
     for (let index = 1; index <= n; index++) {
-      rows.push({ code, ...(await request(`/parse?fixture=${fixture}&input=${input}`)) });
+      rows.push({ code, ...(await request(`${endpoint}?fixture=${fixture}&input=${input}`)) });
       // Tail samples bursts (~20 events, then a few): pace requests so every event arrives.
       await new Promise((resolve) => setTimeout(resolve, pace));
       if (rows.length % 20 === 0) console.error(`${rows.length} requests sent`);
