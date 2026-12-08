@@ -48,3 +48,11 @@ export interface ParseOptions {
   /** Maximum length of an element, attribute or PI target name, in UTF-16 code units. Default 1000. */
   maxNameLength?: number;
 }
+
+/** Options of `serialize()`. All are optional. */
+export interface SerializeOptions {
+  /** Start the output with `<?xml version="1.0" encoding="UTF-8"?>`. Default false. */
+  declaration?: boolean;
+  /** Maximum element nesting depth; deeper (or cyclic) trees throw RangeError. Default 256. */
+  maxDepth?: number;
+}

@@ -5,9 +5,11 @@
  * --trace-opt --trace-deopt. Each fixture's tree is parsed untimed on /load, then serialized n
  * times with "@@ser <fixture> <n>" markers between V8's trace lines, so every compile and deopt
  * is tied to the call that triggered it. With WARM=1 the module serializes the parser's two
- * warm-up documents 10 times at module scope first (a candidate serializer warm-up).
+ * warm-up documents 10 times at module scope first (a candidate serializer warm-up); with
+ * WARM=export it calls the serializer module's own warmupSerializer() instead (src/index.ts).
  *
  * Usage: SERIALIZER=spikes/serialize/gen/base.ts [WARM=1] node spikes/serialize/trace.mjs > trace.log
+ *        SERIALIZER=src/index.ts WARM=export node spikes/serialize/trace.mjs > trace.log
  *        node spikes/serialize/trace.mjs --summary < trace.log
  */
 import { readFileSync } from "node:fs";
@@ -41,8 +43,10 @@ if (process.argv[2] === "--summary") {
 
 const serializer = resolve(process.env.SERIALIZER ?? "spikes/serialize/gen/base.ts");
 const warm = process.env.WARM === "1";
+const warmExport = process.env.WARM === "export";
 const script = await bundleWorker(`
-import { serialize } from ${JSON.stringify(serializer)};
+import * as serializerModule from ${JSON.stringify(serializer)};
+const serialize = serializerModule.serialize;
 import { parse } from ${JSON.stringify(resolve("src/index.ts"))};
 import { WARMUP_ONE_BYTE, WARMUP_TWO_BYTE } from ${JSON.stringify(resolve("src/warmup.ts"))};
 let tree = null;
@@ -51,6 +55,7 @@ if (${warm}) {
   const trees = [parse(WARMUP_ONE_BYTE), parse(WARMUP_TWO_BYTE)];
   for (let index = 0; index < 10; index++) sink = serialize(trees[index % 2]);
 }
+if (${warmExport}) serializerModule.warmupSerializer();
 export default {
   async fetch(request) {
     const url = new URL(request.url);

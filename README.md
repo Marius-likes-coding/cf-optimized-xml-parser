@@ -1,11 +1,12 @@
 # cf-optimized-xml-parser
 
-A fast, spec-correct XML parser built for Cloudflare Workers.
+A fast, spec-correct XML parser and serializer built for Cloudflare Workers.
 
 - **Fast where Workers actually run code.** Cloudflare compiles JavaScript on the request thread and discards isolates often, so the parser is designed and measured for the first 100 parses in a fresh isolate: 1.1–2.1× less CPU than txml and 5–11× less than fast-xml-parser on realistic documents.
 - **Small trees.** Output strings are zero-copy slices of the input; retained trees are about half the size of txml's or fast-xml-parser's.
 - **Spec-correct with cheap checks.** Malformed input throws `XmlError` with line and column; line endings and attribute whitespace are normalized as XML 1.0 requires. Passes every test of the W3C conformance suite that lies within its documented scope.
 - **Safe on untrusted input.** No external entities, no DTD entity expansion, structural limits, linear time; fuzzed with 1.5 million mutated inputs.
+- **Writes it back.** `serialize()` turns a tree into XML that parses back to the same tree, and throws on trees that can't be written as well-formed XML instead of letting their content inject markup.
 - **Tiny and dependency-free.** About 7 kB brotli, Web APIs only.
 
 ## Install
@@ -110,6 +111,52 @@ warmup();
 
 Why: V8 optimizes the parser after a few parses of the first document it sees. A later document that reaches parser paths the first one never used deoptimizes that code, and the recompile costs 24–45 ms of CPU on Cloudflare's request thread. `warmup()` gives V8 feedback for every path up front; in traces, the deopts disappear. At module scope it runs under Cloudflare's startup budget, not a request's CPU time (`research/spikes/s5-jit-behavior.md`).
 
+### `serialize(input, options?)`
+
+Writes a document, or any node (element, comment, PI or text), as an XML string:
+
+```ts
+import { parse, serialize } from "cf-optimized-xml-parser";
+
+const doc = parse(await request.text());
+doc.root.attrs = ["updated", "yes"];
+return new Response(serialize(doc, { declaration: true }), {
+  headers: { "content-type": "application/xml; charset=utf-8" },
+});
+```
+
+For every document `parse()` returns, `parse(serialize(doc))` deep-equals `doc`. The output is compact (no added whitespace), attribute values use double quotes, and the minimum is escaped:
+
+| node         | written as                                                                                                                                                                          |
+| ------------ | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| text         | `&` `<` `>` as `&amp;` `&lt;` `&gt;`, CR as `&#13;`. Text that is all whitespace writes its first character as a reference (`&#32;`), because the parser drops whitespace-only text |
+| attribute    | `name="value"`, `&` `<` `"` as `&amp;` `&lt;` `&quot;`, tab, LF and CR as `&#9;` `&#10;` `&#13;` (the parser would turn them into spaces)                                           |
+| element      | `<name/>` when `children` is `null`, otherwise `<name …>children</name>`                                                                                                            |
+| comment / PI | `<!--data-->`, `<?target data?>`                                                                                                                                                    |
+
+| option        | default | effect                                                                          |
+| ------------- | ------: | ------------------------------------------------------------------------------- |
+| `declaration` |   false | start with `<?xml version="1.0" encoding="UTF-8"?>`                             |
+| `maxDepth`    |     256 | element nesting depth; pass the value you parsed with if you raised it in parse |
+
+Trees you build or change yourself are checked. `serialize()` throws `TypeError` for anything that can't be written as well-formed XML: an invalid element, attribute or PI name, a duplicate attribute, `--` in a comment or a trailing `-`, `?>` in PI data, a PI named `xml`, an `attrs` array of odd length or with non-string values, `children` that isn't `null`, a string or an array, and a document whose `children` don't hold exactly one element, `doc.root`, or hold text. It throws `RangeError` for nesting deeper than `maxDepth`, which also stops cyclic trees. Messages never quote the tree's content.
+
+A hand-built tree comes back from `parse(serialize(tree))` the way the parser normalizes it: adjacent strings merged, empty strings gone, empty `attrs` and `children` arrays turned into `null`, a lone text child folded into a string, CRLF in comments and PIs turned into LF, and leading whitespace of PI data dropped. Lone surrogates aren't checked, as in `parse()`.
+
+The result is one flat string, ready for a `Response` or `TextEncoder`.
+
+### `warmupSerializer()`
+
+Serializes two small built-in documents 16 times, once per isolate. Call it at module scope when one Worker serializes documents of different shapes, after `warmup()` if the Worker also parses different shapes:
+
+```ts
+import { serialize, warmup, warmupSerializer } from "cf-optimized-xml-parser";
+warmup();
+warmupSerializer();
+```
+
+It works like `warmup()` does for the parser. Without it, the first document that reaches new serializer paths (an SVG after RSS feeds) deoptimizes the serializer, and V8 compiles it again on the request thread. In a test on Cloudflare, warming up first cut the CPU of 140 serializations across seven document shapes from 149 ms to 95 ms. It costs about 2 ms at startup (`research/spikes/s6-serializer.md`). It is separate from `warmup()` so Workers that only parse don't bundle the serializer.
+
 ### Helpers
 
 | function                                                              | returns                                                                     |
@@ -120,7 +167,7 @@ Why: V8 optimizes the parser after a few parses of the first document it sees. A
 | `textContent(node)`                                                   | the text of a node and its descendants, without comments and PIs            |
 | `isElement(node)`, `isComment(node)`, `isProcessingInstruction(node)` | type guards                                                                 |
 
-Types: `XmlDocument`, `XmlElement`, `XmlComment`, `XmlProcessingInstruction`, `XmlNode`, `ParseOptions`.
+Types: `XmlDocument`, `XmlElement`, `XmlComment`, `XmlProcessingInstruction`, `XmlNode`, `ParseOptions`, `SerializeOptions`.
 
 ## Conformance and scope
 
@@ -133,13 +180,14 @@ Deliberately out of scope:
 - **Character validity.** Control characters and lone surrogates aren't rejected: checking them would cost up to 3× on non-ASCII documents.
 - **XML 1.1** is refused; other `1.x` versions are processed as 1.0, as the spec allows.
 
-W3C XML Conformance Test Suite: 1,263 of 1,736 applicable tests pass. Every failure falls under the scope decisions above (`research/conformance.md`); `npm run conformance` runs it.
+W3C XML Conformance Test Suite: 1,263 of 1,736 applicable tests pass. Every failure falls under the scope decisions above (`research/conformance.md`); `npm run conformance` runs it. All 1,174 suite documents that parse also round-trip: `parse(serialize(doc))` equals `doc`.
 
 ## Security
 
 - Only the five predefined entities and character references are expanded, so output can't grow beyond the input (no billion-laughs or quadratic blowup), and nothing is ever fetched (no XXE).
 - Parsing is iterative and linear: deep nesting can't overflow the stack, and duplicate-attribute checks stay linear even with raised limits.
-- A seeded mutation fuzzer (`npm run fuzz`) checks that any input either parses or throws `XmlError`; CI runs 50,000 inputs on every push.
+- A seeded mutation fuzzer (`npm run fuzz`) checks that any input either parses or throws `XmlError`; CI runs 50,000 inputs on every push. Every input that parses must also round-trip through `serialize()`.
+- `serialize()` checks names, comments and PIs and escapes text and attribute values, so no content of a tree can close a comment, a PI or an attribute early, or inject elements (the injection bugs other serializers had: `-->`, `?>`, `]]>`). A second fuzzer builds hostile trees and checks that each one either throws or parses back to the same tree. The walk is iterative; `maxDepth` bounds it and stops cyclic trees.
 - Names are values, never object keys, and `attributes()` returns a null-prototype object, so `__proto__` in a document is harmless.
 
 ## Performance
