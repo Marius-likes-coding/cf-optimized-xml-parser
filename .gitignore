@@ -13,6 +13,7 @@ test/fixtures/generated/*
 bench/results/tiers-*.json
 bench/results/xmlconf.json
 bench/results/fuzz-failure.xml
+bench/results/fuzz-failure.json
 .cache/
 
 # Paired benchmarks: base worktree and generated bench Worker

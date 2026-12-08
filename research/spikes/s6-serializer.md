@@ -115,5 +115,31 @@ Locally, S5's criterion is met: the warm-up (~1 ms once) prevents recompiles (~1
 - Slow paths: memoized `indexOf` jumps, outlined.
 - Names: `NAME_RE` behind a per-call `Set`, emptied at the end of every call so it never keeps an input alive.
 - Output: `+=` into one string, flattened before returning.
-- Warm-up: `warmupSerializer()`, about 10 serializations of a small kitchen-sink tree, confirmed on Cloudflare.
+- Warm-up: `warmupSerializer()`, 16 serializations of two small kitchen-sink trees, confirmed on Cloudflare.
 - Serializer vs competitors (round 0, 4 isolates, steering only): svg 183 ms (baseline) vs txml 386 and fast-xml-parser 741. Final numbers come with PR D.
+
+## Checks on the shipped code (PR B)
+
+`src/serialize.ts` is `acmf` plus an `Array.isArray(attrs)` check. Its flatten stores `out.charCodeAt(0)` in a module-level variable, so the compiler can't drop the read as unused.
+
+- **Parity with the spike.** `bench:cold`, 20 isolates × 100, pinned to two cores; 100-call totals in ms:
+
+  | fixture | rss-ascii | svg | soap | ooxml-cjk | entities | s3-ascii |
+  |---|---:|---:|---:|---:|---:|---:|
+  | `src/bench-serialize.ts#compact` | 46.25 | 83.60 | 61.36 | 70.34 | 60.37 | 47.88 |
+  | `acmf` | 45.50 | 83.64 | 62.30 | 68.65 | 59.15 | 48.86 |
+
+  All within ±2.5%, with mixed signs.
+- **The flatten survives optimization.** In Node, after 3,000 calls, 50 kept svg results retain 126 KB each, the flat size of the 128,555-character output. Without the store they retain 763 KB each.
+- **Warm-up coverage.** V8 block coverage after `warmupSerializer()` alone leaves only error paths unrun. The first version of the tree missed two non-error blocks, now covered:
+  - the `"xml"` comparison for three-letter PI targets, a call without feedback that would deopt `markup` on the first `<?php …?>`;
+  - escaped text without `&`.
+
+  `test/unit/serialize.test.ts` asserts the warm-up trees' shape, so later edits can't silently drop coverage.
+- **Trace (`SERIALIZER=src/index.ts WARM=export`).**
+  - Without the warm-up, `serializeTree` deopts at svg #1 and ooxml-cjk #1 (and `escapeText` at ooxml-cjk #1), then pays two extra Turbofan compiles (6.6 and 9.1 ms), as in the spike.
+  - With `warmupSerializer()`, there are no serializer deopts, and `serializeTree` compiles in Turbofan once.
+  - With `warmup()` and then `warmupSerializer()`, the serializer is equally clean, and the parser's events match those of `warmup()` alone.
+  - `warmupSerializer()` alone parses its two trees, which brings the parser's first Maglev compile forward. A Worker that also parses several shapes should call `warmup()` too, as the README says.
+- **Warm-up cost.** 2.3 ms in a fresh isolate (`bench:cold` #1, 20 isolates), the two parses included. The spike's 1.0–1.3 ms excluded the parses.
+- **Pre-existing, for the optimization loop.** The parser's own `warmup()` gets `parseString` Maglev-compiled at module scope and then deoptimizes it there (`wrong map`). This runs under the startup budget, not a request's CPU.

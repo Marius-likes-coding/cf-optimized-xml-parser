@@ -28,7 +28,9 @@ jobs:
       - uses: ./.github/actions/setup
       - run: npm run fixtures:generate
       - run: npm test
-      # Mutation fuzzing: parse() must return a document or throw XmlError, never crash or hang.
+      # Fuzzing: parse() must return a document or throw XmlError, never crash or hang; every parsed
+      # document must round-trip through serialize(), and hand-built trees must either throw or
+      # parse back to the same tree.
       - run: npm run fuzz
         env:
           ITERATIONS: 50000

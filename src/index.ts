@@ -3,6 +3,7 @@
  * Web APIs only: no `node:*` imports, no `Buffer`. Target: workerd (ES2025).
  */
 import { decodeInput } from "./decode.js";
+import { limit } from "./limit.js";
 import { parseString, resetParser } from "./parse-string.js";
 import type { ParseOptions, XmlDocument } from "./types.js";
 
@@ -16,14 +17,17 @@ export {
   isProcessingInstruction,
   textContent,
 } from "./helpers.js";
+export { serialize } from "./serialize.js";
 export type {
   ParseOptions,
+  SerializeOptions,
   XmlComment,
   XmlDocument,
   XmlElement,
   XmlNode,
   XmlProcessingInstruction,
 } from "./types.js";
+export { warmupSerializer } from "./warmup-serializer.js";
 export { warmup } from "./warmup.js";
 
 /** Replaced with package.json's version by the build (tsdown.config.ts). */
@@ -31,14 +35,6 @@ declare const __VERSION__: string | undefined;
 
 /** Package version, for example "2.0.1"; "0.0.0-development" when the sources run unbuilt. */
 export const VERSION: string = typeof __VERSION__ === "string" ? __VERSION__ : "0.0.0-development";
-
-function limit(value: number | undefined, fallback: number, name: string): number {
-  if (value === undefined) return fallback;
-  if (!Number.isInteger(value) || value < 1) {
-    throw new RangeError(`${name} must be a positive integer`);
-  }
-  return value;
-}
 
 /**
  * Parses an XML document into `{ root, children }`. Throws `XmlError` if the input isn't

@@ -5,7 +5,9 @@
  * Downloads the suite once into .cache/xmlconf (checksum-pinned), reads the leaf catalogs with
  * our own parser, and runs every applicable test from bytes (so encoding detection is covered
  * too). Oracle for a non-validating parser: "valid" and "invalid" documents must parse,
- * "not-wf" must throw XmlError, "error" may do either.
+ * "not-wf" must throw XmlError, "error" may do either. Every document that parses must also
+ * round-trip through serialize(): parse(serialize(doc)) equals doc. Any round-trip failure fails
+ * the run, whatever MIN_PASS_RATE says.
  *
  * Skipped: XML 1.1 and Namespaces 1.1 tests, tests for editions before the 5th, and tests that
  * need external entities (ENTITIES != none); this parser never reads external entities.
@@ -61,6 +63,9 @@ async function ensureSuite() {
 }
 
 await ensureSuite();
+/** Documents that parsed but didn't survive parse(serialize(doc)). */
+const roundTripFailures = [];
+let roundTrips = 0;
 const bundle = buildSync({
   entryPoints: ["src/index.ts"],
   bundle: true,
@@ -68,7 +73,7 @@ const bundle = buildSync({
   write: false,
   platform: "neutral",
 });
-const { parse, XmlError, getAttribute, isElement } = await import(
+const { parse, serialize, XmlError, getAttribute, isElement } = await import(
   `data:text/javascript;base64,${Buffer.from(bundle.outputFiles[0].text).toString("base64")}`
 );
 
@@ -113,10 +118,23 @@ for (const catalog of CATALOGS) {
       continue;
     }
     let failure;
+    let doc;
     try {
-      parse(readFileSync(join(base, entry.uri)));
+      doc = parse(readFileSync(join(base, entry.uri)));
     } catch (error) {
       failure = error;
+    }
+    if (doc !== undefined) {
+      roundTrips++;
+      let roundTrip;
+      try {
+        if (JSON.stringify(parse(serialize(doc))) !== JSON.stringify(doc))
+          roundTrip = "changed the tree";
+      } catch (error) {
+        roundTrip = String(error);
+      }
+      if (roundTrip !== undefined)
+        roundTripFailures.push({ id: entry.id, uri: entry.uri, reason: roundTrip });
     }
     if (failure !== undefined && !(failure instanceof XmlError)) {
       results.push({ ...entry, outcome: "fail", reason: `crash: ${String(failure)}` });
@@ -150,6 +168,7 @@ writeFileSync(
       skipped: results.length - run.length,
       byType,
       failures: run.filter((r) => r.outcome === "fail"),
+      roundTripFailures,
     },
     null,
     2,
@@ -160,6 +179,12 @@ console.log(
 );
 for (const [type, counts] of Object.entries(byType)) {
   console.log(`  ${type.padEnd(8)} ${counts.pass} pass, ${counts.fail} fail`);
+}
+console.log(`  round trip: ${roundTrips} documents, ${roundTripFailures.length} failures`);
+if (roundTripFailures.length > 0) {
+  for (const f of roundTripFailures.slice(0, 10))
+    console.error(`  round trip ${f.id}: ${f.reason}`);
+  process.exit(1);
 }
 if (rate < minPassRate) {
   console.error(`pass rate ${rate.toFixed(1)}% is below MIN_PASS_RATE=${minPassRate}`);

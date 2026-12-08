@@ -1,12 +1,17 @@
 #!/usr/bin/env node
 /**
- * Seeded mutation fuzzer for parse(). Mutates small documents (the matrix's small fixtures plus
- * hand-written ones covering every construct) with XML-significant fragments and random bytes,
- * and checks that parse() either returns a document or throws XmlError: never another error
- * type, a stack overflow, or a slow parse. Runs in Node on the bundled source (the parser is
- * pure JS; workerd isn't needed to find crashes).
+ * Seeded mutation fuzzer for parse() and serialize(). Mutates small documents (the matrix's small
+ * fixtures plus hand-written ones covering every construct) with XML-significant fragments and
+ * random bytes, and checks that parse() either returns a document or throws XmlError: never
+ * another error type, a stack overflow, or a slow parse. Every document that parses must round
+ * trip: parse(serialize(doc)) equals doc, also with the declaration. A second fuzzer builds
+ * hostile trees directly (bad names, "--", "?>", "]]>", quotes, CR): serialize() must either
+ * throw TypeError/RangeError or write XML that parses back to the same tree, after the parser's
+ * own normalizations. Runs in Node on the bundled source (pure JS; workerd isn't needed to find
+ * crashes).
  *
- * Usage: node scripts/fuzz.mjs   env: ITERATIONS (default 20000), SEED (default random)
+ * Usage: node scripts/fuzz.mjs   env: ITERATIONS (default 20000; the tree fuzzer runs as many),
+ *   SEED (default random)
  * On failure it prints the seed and writes the input to bench/results/fuzz-failure.xml.
  */
 import { buildSync } from "esbuild";
@@ -22,7 +27,7 @@ const bundle = buildSync({
   write: false,
   platform: "neutral",
 });
-const { parse, XmlError } = await import(
+const { parse, serialize, XmlError } = await import(
   `data:text/javascript;base64,${Buffer.from(bundle.outputFiles[0].text).toString("base64")}`
 );
 
@@ -132,6 +137,12 @@ for (let iteration = 0; iteration < iterations; iteration++) {
     const doc = parse(asBytes ? new TextEncoder().encode(input) : input);
     if (typeof doc?.root?.name !== "string") failure = "returned no root";
     accepted++;
+    const expected = JSON.stringify(doc);
+    for (const options of [undefined, { declaration: true }]) {
+      if (JSON.stringify(parse(serialize(doc, options))) !== expected) {
+        failure ??= `round trip changed the tree (${JSON.stringify(options)})`;
+      }
+    }
   } catch (error) {
     if (error instanceof XmlError) rejected++;
     else failure = `${error?.constructor?.name ?? "throw"}: ${error?.message}`;
@@ -150,6 +161,128 @@ for (let iteration = 0; iteration < iterations; iteration++) {
   }
 }
 console.log(
-  `fuzz ok: ${iterations} inputs (SEED=${seed}), ${accepted} parsed, ${rejected} rejected with XmlError, ` +
+  `fuzz ok: ${iterations} inputs (SEED=${seed}), ${accepted} parsed and round-tripped, ${rejected} rejected with XmlError, ` +
     `slowest ${slowest.toFixed(1)} ms, total ${((performance.now() - start) / 1000).toFixed(1)} s`,
+);
+
+// Hand-built trees. Names and data come from pools that mix valid values with every kind of
+// markup a serializer could leak.
+const VALID_NAMES = ["a", "b", "x:y", "é", "_", "a-b.c", "ns:é1", "__proto__", "constructor"];
+const INVALID_NAMES = ["a b", "1a", "", "a>", 'a"', "a/", "#x", "?x"];
+/** Mostly valid names, so most trees reach the writing path; one in ten is invalid. */
+const name = () => (int(10) === 0 ? pick(INVALID_NAMES) : pick(VALID_NAMES));
+const PIECES = [
+  "t",
+  " ",
+  "\t",
+  "\n",
+  "\r",
+  "\r\n",
+  "<",
+  ">",
+  "&",
+  '"',
+  "'",
+  "]]>",
+  "--",
+  "-",
+  "?>",
+  "<!--",
+  "-->",
+  "<a>",
+  "</a>",
+  "&amp;",
+  "é",
+  "€",
+  "😀",
+  "\u0000",
+];
+const text = () => Array.from({ length: int(5) }, () => pick(PIECES)).join("");
+
+function tree(depth) {
+  const children = [];
+  for (let count = int(depth > 0 ? 5 : 2); count > 0; count--) {
+    const kind = int(10);
+    if (kind < 3) children.push(text());
+    else if (kind === 3) children.push({ name: "#comment", attrs: null, children: text() });
+    else if (kind === 4) {
+      children.push({
+        name: `?${int(10) === 0 ? pick(["xml", "XmL", "", "a b"]) : pick(["p", "p-q", "é"])}`,
+        attrs: null,
+        children: text(),
+      });
+    } else if (depth > 0) children.push(tree(depth - 1));
+  }
+  let attrs = null;
+  if (int(2) === 0) {
+    attrs = [];
+    for (let count = int(depth === 0 ? 20 : 4); count > 0; count--) attrs.push(name(), text());
+  }
+  return {
+    name: name(),
+    attrs,
+    children: children.length > 0 ? children : int(2) === 0 ? null : text(),
+  };
+}
+
+/** The tree the parser would build from correct output: what normalize/merge rules leave. */
+function normalized(node) {
+  if (typeof node === "string") return node;
+  if (node.name === "#comment")
+    return { ...node, children: node.children.replaceAll(/\r\n?/g, "\n") };
+  if (node.name.startsWith("?")) {
+    return {
+      ...node,
+      children: node.children.replaceAll(/\r\n?/g, "\n").replace(/^[\t\n\r ]+/, ""),
+    };
+  }
+  const attrs = node.attrs?.length ? node.attrs : null;
+  if (node.children === null || typeof node.children === "string") {
+    return { name: node.name, attrs, children: node.children === "" ? null : node.children };
+  }
+  const list = [];
+  for (const child of node.children.map(normalized)) {
+    if (child === "") continue;
+    if (typeof child === "string" && typeof list.at(-1) === "string")
+      list[list.length - 1] += child;
+    else list.push(child);
+  }
+  const children =
+    list.length === 0 ? null : list.length === 1 && typeof list[0] === "string" ? list[0] : list;
+  return { name: node.name, attrs, children };
+}
+
+let written = 0;
+let refused = 0;
+for (let iteration = 0; iteration < iterations; iteration++) {
+  const input = tree(3);
+  let failure;
+  let out;
+  try {
+    out = serialize(input);
+    written++;
+  } catch (error) {
+    if (error instanceof TypeError || error instanceof RangeError) refused++;
+    else failure = `${error?.constructor?.name ?? "throw"}: ${error?.message}`;
+  }
+  // A root named "?…" is a PI: its output is a fragment, not a document, so it isn't reparsed.
+  if (out !== undefined && !input.name.startsWith("?")) {
+    try {
+      const back = parse(out).root;
+      if (JSON.stringify(back) !== JSON.stringify(normalized(input)))
+        failure = "wrote XML that parses to a different tree";
+    } catch (error) {
+      failure = `wrote XML that doesn't parse: ${error?.message}`;
+    }
+  }
+  if (failure !== undefined) {
+    mkdirSync("bench/results", { recursive: true });
+    writeFileSync("bench/results/fuzz-failure.json", JSON.stringify({ input, out }, null, 1));
+    console.error(`FAIL at tree ${iteration} (SEED=${seed}): ${failure}`);
+    console.error("tree written to bench/results/fuzz-failure.json");
+    process.exit(1);
+  }
+}
+console.log(
+  `tree fuzz ok: ${iterations} trees, ${written} written and parsed back equal, ${refused} refused`,
 );

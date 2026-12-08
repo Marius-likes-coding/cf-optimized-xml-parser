@@ -22,7 +22,7 @@ The spikes turned this into a concrete design that is already implemented and me
 
 ### Non-goals (v1)
 
-Streaming input, namespace resolution (prefixes stay raw), DTD validation or internal-entity expansion, XML 1.1, serialization, XPath/querying, a lazy or tape API.
+Streaming input, namespace resolution (prefixes stay raw), DTD validation or internal-entity expansion, XML 1.1, XPath/querying, a lazy or tape API. (Serialization was a v1 non-goal; it was added after 2.0 as `serialize()`, see `research/spikes/s6-serializer.md`.)
 
 ## Decision log
 
