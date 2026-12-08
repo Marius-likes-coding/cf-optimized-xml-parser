@@ -11,12 +11,19 @@
  *   outlined slow path, which jumps between special characters with memoized indexOf searches.
  * - Output is built with `+=` and flattened before returning: the rope would hold one ConsString
  *   per piece (2–4× the output's size), and a Response or TextEncoder makes that copy anyway.
+ * - Indented output has its own walk, so compact output doesn't pay for it. It adds whitespace only
+ *   between markup in element-only content, which the parser drops again; an element with text
+ *   among its children is written inline with everything inside it.
  */
 import { limit } from "./limit.js";
 import { NAME_RE } from "./names.js";
 import type { SerializeOptions, XmlDocument, XmlElement, XmlNode } from "./types.js";
 
 const DECLARATION = '<?xml version="1.0" encoding="UTF-8"?>';
+/** Valid `indent` values: spaces and tabs only, so indentation is whitespace the parser drops. */
+const INDENT = /^[\t ]*$/;
+/** `inline` value of the indented walk while it is in element-only content: above any depth. */
+const NOT_INLINE = 0x3f_ff_ff_ff;
 /** Characters text must escape: markup, and CR, which the parser would turn into LF. */
 const TEXT_SPECIAL = /[&<>\r]/;
 /** Characters attribute values must escape: also the quote, and tab/LF, which become spaces. */
@@ -37,6 +44,9 @@ const checkedNames = new Set<string>();
  * the end of every call, like `checkedNames`.
  */
 const seenAttributes = new Set<string>();
+/** Line starts of the indented walk: `pads[depth]` is "\n" plus `indent` `depth` times. */
+const pads: string[] = [];
+let encoder: TextEncoder | undefined;
 /** Written so the flattening charCodeAt below can't be dropped as unused. */
 // eslint-disable-next-line @typescript-eslint/no-unused-vars -- a store the compiler must keep
 let firstCode = 0;
@@ -330,6 +340,102 @@ function serializeTree(input: XmlDocument | XmlNode, maxDepth: number): string {
   return out;
 }
 
+function hasText(children: XmlNode[]): boolean {
+  for (const child of children) if (typeof child === "string") return true;
+  return false;
+}
+
+function pad(depth: number, indent: string): string {
+  let line = pads[depth];
+  if (line === undefined) {
+    line = pad(depth - 1, indent) + indent;
+    pads[depth] = line;
+  }
+  return line;
+}
+
+/**
+ * The walk of `serializeTree`, plus a line break and indentation before every node of
+ * element-only content and before the end tag that closes it. `inline` is the depth of the
+ * outermost list with text in it; from there down, nothing is added, so text stays exactly as
+ * it is.
+ */
+function serializeIndented(input: XmlDocument | XmlNode, maxDepth: number, indent: string): string {
+  let list: XmlNode[];
+  if (typeof input === "string") {
+    single[0] = input;
+    list = single;
+  } else if ((input as Partial<XmlElement>).name === undefined) {
+    list = documentNodes(input as XmlDocument);
+  } else {
+    single[0] = input as XmlNode;
+    list = single;
+  }
+  pads[0] = "\n";
+  let out = "";
+  let depth = 0;
+  let index = 0;
+  let inline = NOT_INLINE;
+  for (;;) {
+    if (index < list.length) {
+      const node = list[index++] as XmlNode;
+      // Top-level nodes go on lines of their own, the first one without a line break before it.
+      if (depth < inline && (depth !== 0 || index !== 1)) out += pad(depth, indent);
+      if (typeof node === "string") {
+        out += escapeText(node);
+        continue;
+      }
+      const name = node.name;
+      const first = name.charCodeAt(0);
+      if (first === 35 || first === 63) {
+        out += markup(node);
+        continue;
+      }
+      if (depth === maxDepth) throw new RangeError("nesting deeper than maxDepth (or a cycle)");
+      checkName(name, "element");
+      const attributeList = node.attrs;
+      out += attributeList === null ? `<${name}` : `<${name}${attributes(attributeList)}`;
+      const children = node.children;
+      if (children === null) {
+        out += "/>";
+        continue;
+      }
+      if (typeof children === "string") {
+        out += `>${escapeText(children)}</${name}>`;
+        continue;
+      }
+      if (!Array.isArray(children)) invalid("children must be null, a string or an array");
+      out += ">";
+      lists[depth] = list;
+      indexes[depth] = index;
+      open[depth] = node;
+      depth++;
+      list = children;
+      index = 0;
+      if (depth < inline && hasText(children)) inline = depth;
+      continue;
+    }
+    if (depth === 0) break;
+    if (depth < inline) {
+      if (list.length > 0) out += pad(depth - 1, indent);
+    } else if (depth === inline) {
+      inline = NOT_INLINE;
+    }
+    depth--;
+    out += `</${(open[depth] as XmlElement).name}>`;
+    list = lists[depth] as XmlNode[];
+    index = indexes[depth] as number;
+  }
+  lists.length = 0;
+  indexes.length = 0;
+  open.length = 0;
+  single[0] = "";
+  checkedNames.clear();
+  seenAttributes.clear();
+  pads.length = 0;
+  return out;
+}
+
 /** Drops every reference the module-level state holds, after a thrown error. */
 function resetSerializer(): void {
   lists.length = 0;
@@ -338,26 +444,44 @@ function resetSerializer(): void {
   single[0] = "";
   checkedNames.clear();
   seenAttributes.clear();
+  pads.length = 0;
 }
 
 /**
  * Writes a document or a node as XML. For any document `parse()` returns,
- * `parse(serialize(doc))` deep-equals it. Throws TypeError for a tree that can't be written as
- * well-formed XML (invalid names, duplicate attributes, "--" in a comment, "?>" in a processing
- * instruction, text or a second element outside the root, malformed nodes), and RangeError for
- * nesting deeper than `maxDepth` (also a cyclic tree).
+ * `parse(serialize(doc))` deep-equals it, with any options. Throws TypeError for a tree that
+ * can't be written as well-formed XML (invalid names, duplicate attributes, "--" in a comment,
+ * "?>" in a processing instruction, text or a second element outside the root, malformed nodes),
+ * and RangeError for nesting deeper than `maxDepth` (also a cyclic tree) and for invalid options.
  */
 export function serialize(input: XmlDocument | XmlNode, options?: SerializeOptions): string {
   const maxDepth = limit(options?.maxDepth, 256, "maxDepth");
+  const indent = options?.indent;
+  const indented = indent !== undefined && indent !== "";
+  if (indented && (typeof indent !== "string" || !INDENT.test(indent))) {
+    throw new RangeError("indent must be a string of spaces and tabs");
+  }
   let out: string;
   try {
-    out = serializeTree(input, maxDepth);
+    out = indented ? serializeIndented(input, maxDepth, indent) : serializeTree(input, maxDepth);
   } catch (error) {
     resetSerializer();
     throw error;
   }
-  if (options?.declaration === true) out = DECLARATION + out;
+  if (options?.declaration === true) out = indented ? `${DECLARATION}\n${out}` : DECLARATION + out;
   // Flattens the rope in place (research/spikes/s6-serializer.md, memory).
   firstCode = out.charCodeAt(0);
   return out;
+}
+
+/**
+ * `serialize()` encoded as UTF-8, the encoding the declaration names. Lone surrogates become
+ * U+FFFD, as with `TextEncoder`.
+ */
+export function serializeToBytes(
+  input: XmlDocument | XmlNode,
+  options?: SerializeOptions,
+): Uint8Array {
+  encoder ??= new TextEncoder();
+  return encoder.encode(serialize(input, options));
 }

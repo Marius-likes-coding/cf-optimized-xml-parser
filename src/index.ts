@@ -17,7 +17,7 @@ export {
   isProcessingInstruction,
   textContent,
 } from "./helpers.js";
-export { serialize } from "./serialize.js";
+export { serialize, serializeToBytes } from "./serialize.js";
 export type {
   ParseOptions,
   SerializeOptions,

@@ -143,3 +143,30 @@ Locally, S5's criterion is met: the warm-up (~1 ms once) prevents recompiles (~1
   - `warmupSerializer()` alone parses its two trees, which brings the parser's first Maglev compile forward. A Worker that also parses several shapes should call `warmup()` too, as the README says.
 - **Warm-up cost.** 2.3 ms in a fresh isolate (`bench:cold` #1, 20 isolates), the two parses included. The spike's 1.0–1.3 ms excluded the parses.
 - **Pre-existing, for the optimization loop.** The parser's own `warmup()` gets `parseString` Maglev-compiled at module scope and then deoptimizes it there (`wrong map`). This runs under the startup budget, not a request's CPU.
+
+## `indent` and `serializeToBytes()` (PR C)
+
+- **Shape.** Indented output has its own walk, `serializeIndented`, a copy of the compact walk with line breaks added. `serialize()` picks one of the two. The compact walk is unchanged.
+- **Warm-up.** Indented output needs its own warm-up: `warmupSerializer({ indent })`.
+  - **Coverage:** after `warmupSerializer({ indent: "  " })`, block coverage leaves only error paths unrun in `serializeIndented`, `hasText` and `pad`.
+  - **Trace without it:** `serializeIndented` deopts at svg #1 and ooxml-cjk #1, then gets two extra Turbofan compiles (7.5 and 8.5 ms), the same pattern as compact.
+  - **Trace with it:** no serializer deopts, and one Turbofan compile.
+- **Compact parity with main:** `bench:cold` total-100, 20 isolates, on a quiet machine:
+
+  | fixture | rss-ascii | svg | soap | ooxml-cjk | entities | s3-ascii |
+  |---|---:|---:|---:|---:|---:|---:|
+  | main | 49.80 | 89.89 | 64.35 | 72.43 | 54.00 | 43.68 |
+  | PR C | 49.96 | 91.45 | 63.47 | 72.46 | 53.97 | 42.86 |
+  | change | +0.3% | +1.7% | −1.4% | 0.0% | −0.1% | −1.9% |
+
+  Within noise, with mixed signs. A first run with other jobs on the machine read up to +7% (svg), with main itself about 15% slower than usual.
+- **Indented and bytes, relative to compact.** `bench:cold` total-100, 20 isolates, in the same run as compact. That run was noisy (other jobs on the machine), so these figures are for steering only; PR D gates them.
+
+  | fixture | rss-ascii | svg | soap | ooxml-cjk | entities | s3-ascii |
+  |---|---:|---:|---:|---:|---:|---:|
+  | indented | +8% | +2% | +11% | +23% | +13% | +9% |
+  | bytes | +3% | −2% | −2% | +38% | +46% | −2% |
+
+  - **Indented:** the added cost tracks how much element-only content a document has. ooxml-cjk is almost all of it.
+  - **Bytes, one-byte output:** `TextEncoder.encode` costs next to nothing.
+  - **Bytes, two-byte output:** ooxml-cjk, and entities, whose character references decode to characters above U+00FF. Transcoding UTF-16 to UTF-8 adds 38–46%. This happens in native code. A byte writer in JavaScript would run in Ignition for the first calls, and is unlikely to beat it, so none was tried.
