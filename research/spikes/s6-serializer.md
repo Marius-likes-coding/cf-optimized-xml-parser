@@ -66,7 +66,7 @@ Total ms over 100 calls (20 isolates, 20% trimmed mean). The baseline (`base`) c
 | `acmf`: `acm`, flattened before returning | 104 | 126 | 105 | 227 | 3.2 |
 | for scale: our parse tree | 76 | 219 | 192 | 275 | 2.7 |
 
-A rope holds one ConsString per piece until something flattens it, so it can be larger than the parse tree. `acmf` flattens it before returning (`charCodeAt` on a cons string flattens it in place, in every tier), which costs one copy. The consumer would make that copy anyway: `TextEncoder`, and a `Response` body when workerd writes the string out. CPU, total ms:
+A rope holds one ConsString per piece until something flattens it, so it can be larger than the parse tree. `acmf` flattens it before returning: `charCodeAt` on a cons string flattens it in place. `bench:memory` shows this in Ignition, and the steady-state cost below (+0.1 ms per call on svg) shows the copy in optimized code too. It costs one copy. The consumer would make that copy anyway: `TextEncoder`, and a `Response` body when workerd writes the string out. CPU, total ms:
 
 | variant | rss-ascii | svg | soap | entities | rss-small |
 |---|---:|---:|---:|---:|---:|
@@ -75,7 +75,7 @@ A rope holds one ConsString per piece until something flattens it, so it can be 
 | acm + `TextEncoder.encode` | 49.7 | 86.8 | 56.8 | 96.1 | 12.4 |
 | acmf + `TextEncoder.encode` | 53.1 | 85.6 | 57.0 | 93.6 | 12.5 |
 
-On its own, flattening costs 4–11%. With the consumer counted it is neutral (−3% to +7%, about +1% on average, within run noise), because the copy moves instead of being added. The retained result drops 2–4×. Memory is a first-class target (D13's tie-breakers), so **`acmf` is the design**. The choice is reversible: dropping the flatten is one line.
+On its own, flattening costs 4–11%. With the consumer counted it is neutral (−3% to +7%, about +1% on average, within run noise), because the copy moves instead of being added. The retained result drops 2–4×. Memory is a first-class target (the goals' order: cold CPU, then warm CPU, then retained memory), so **`acmf` is the design**. The choice is reversible: dropping the flatten is one line.
 
 ## S6d: shape changes deoptimize the serializer too
 
@@ -89,7 +89,25 @@ On its own, flattening costs 4–11%. With the consumer counted it is neutral (�
 - **Warm-up at module scope:** 10 serializations of the parser's two warm-up documents. Then there are no deopts: `write` compiles once in Maglev (#2) and once in Turbofan (#22). The only other top-tier compile is `attributes` on svg #1, which is a first tier-up, not a deopt.
 - **Warm-up cost:** 1.0–1.3 ms of CPU, once per isolate (`spikes/serialize/warm-cost.ts`, cold, 20 isolates). At module scope it runs under the startup budget.
 
-Locally, S5's criterion is met: the warm-up (~1 ms once) prevents recompiles (~15 ms per isolate that sees a shape change). S5 found local compile times ~3× inflated against Cloudflare on a loaded machine, so the remote check (`spikes/remote/serialize-worker.ts`) decides.
+Locally, S5's criterion is met: the warm-up (~1 ms once) prevents recompiles (~15 ms per isolate that sees a shape change).
+
+### Remote check on Cloudflare
+
+`spikes/remote/serialize-worker.ts` was deployed under the bench Worker's name (user-approved, 2026-12-08 ~22:35 UTC), once with `--define WARM:0` and once with `WARM:1`, with a fresh deploy per run; the real bench Worker was redeployed afterwards. Trees are parsed at module scope, so each request's CPU (`wrangler tail`, whole ms) is one serialization. Sequence: rss-ascii ×40 (R), svg ×25 (S), soap ×15 (P), ooxml-cjk ×15 (O), s3-ascii ×15 (B), rss-crlf ×15 (C), entities ×15 (E), sent through `spikes/remote/final-run.mjs` with `ENDPOINT=/serialize`. Each run got 140 of its 155 tail events, all from one isolate.
+
+| | total CPU | rss-ascii | svg | soap | ooxml-cjk | s3 | rss-crlf | entities | requests ≥ 4 ms |
+|---|---:|---:|---:|---:|---:|---:|---:|---:|---|
+| no warm-up | 149 ms | 44 | 47 | 12 | 22 | 8 | 5 | 11 | R16:4 R37:15 S42:5 S60:12 O86:4 |
+| warm-up | **95 ms** | 34 | 30 | 11 | 11 | 1 | 1 | 7 | R22:9 S41:4 |
+
+- **The spikes sit where the local trace put them:**
+  - the top-tier compile of `write` (R37 cold, R22 warmed);
+  - svg's deopt, then a Maglev recompile (S42) and a Turbofan recompile (S60);
+  - ooxml-cjk's recompile (O86).
+- **Remote compiles are not cheaper than local ones here.** A Turbofan compile of `write` takes 9–15 ms against 6.5 ms locally.
+- **The warm-up works on Cloudflare too.** It removes the shape-change recompiles, and request CPU over the run falls by 36% (149 → 95 ms). Worker startup time rose from 24 to 26 ms, which matches the ~1–2 ms warm-up.
+
+**Decision: ship `warmupSerializer()`.** It is a separate export, so parse-only bundles stay unchanged (D14). The runs above warmed up with the parser's warm-up documents; the shipped warm-up uses its own small tree that covers every serializer path, including those the parser's documents can't produce: whitespace-only text and CR from character references, attribute values with tab/LF/CR/quote, more than 16 attributes, PIs with and without data, and two-byte text. Block coverage of the warm-up should leave only error paths unrun, as for the parser.
 
 ## Results for the implementation
 
@@ -97,5 +115,5 @@ Locally, S5's criterion is met: the warm-up (~1 ms once) prevents recompiles (~1
 - Slow paths: memoized `indexOf` jumps, outlined.
 - Names: `NAME_RE` behind a per-call `Set`, emptied at the end of every call so it never keeps an input alive.
 - Output: `+=` into one string, flattened before returning.
-- Warm-up: pending the remote check.
+- Warm-up: `warmupSerializer()`, about 10 serializations of a small kitchen-sink tree, confirmed on Cloudflare.
 - Serializer vs competitors (round 0, 4 isolates, steering only): svg 183 ms (baseline) vs txml 386 and fast-xml-parser 741. Final numbers come with PR D.
