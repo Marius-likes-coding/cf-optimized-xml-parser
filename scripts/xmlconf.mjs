@@ -6,7 +6,7 @@
  * our own parser, and runs every applicable test from bytes (so encoding detection is covered
  * too). Oracle for a non-validating parser: "valid" and "invalid" documents must parse,
  * "not-wf" must throw XmlError, "error" may do either. Every document that parses must also
- * round-trip through serialize(): parse(serialize(doc)) equals doc. Any round-trip failure fails
+ * round-trip through serialize(), compact and indented: parse(serialize(doc)) equals doc. Any round-trip failure fails
  * the run, whatever MIN_PASS_RATE says.
  *
  * Skipped: XML 1.1 and Namespaces 1.1 tests, tests for editions before the 5th, and tests that
@@ -128,8 +128,11 @@ for (const catalog of CATALOGS) {
       roundTrips++;
       let roundTrip;
       try {
-        if (JSON.stringify(parse(serialize(doc))) !== JSON.stringify(doc))
-          roundTrip = "changed the tree";
+        const expected = JSON.stringify(doc);
+        if (JSON.stringify(parse(serialize(doc))) !== expected) roundTrip = "changed the tree";
+        else if (JSON.stringify(parse(serialize(doc, { indent: "  " }))) !== expected) {
+          roundTrip = "indented output changed the tree";
+        }
       } catch (error) {
         roundTrip = String(error);
       }

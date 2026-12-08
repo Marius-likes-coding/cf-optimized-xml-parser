@@ -4,7 +4,8 @@
  * fixtures plus hand-written ones covering every construct) with XML-significant fragments and
  * random bytes, and checks that parse() either returns a document or throws XmlError: never
  * another error type, a stack overflow, or a slow parse. Every document that parses must round
- * trip: parse(serialize(doc)) equals doc, also with the declaration. A second fuzzer builds
+ * trip: parse(serialize(doc)) equals doc, also with the declaration, indented, and as bytes from
+ * serializeToBytes(). A second fuzzer builds
  * hostile trees directly (bad names, "--", "?>", "]]>", quotes, CR): serialize() must either
  * throw TypeError/RangeError or write XML that parses back to the same tree, after the parser's
  * own normalizations. Runs in Node on the bundled source (pure JS; workerd isn't needed to find
@@ -27,7 +28,7 @@ const bundle = buildSync({
   write: false,
   platform: "neutral",
 });
-const { parse, serialize, XmlError } = await import(
+const { parse, serialize, serializeToBytes, XmlError } = await import(
   `data:text/javascript;base64,${Buffer.from(bundle.outputFiles[0].text).toString("base64")}`
 );
 
@@ -124,6 +125,14 @@ function mutate(text) {
   return out;
 }
 
+/** A copy of a tree with every lone surrogate replaced by U+FFFD. */
+function wellFormed(value) {
+  if (typeof value === "string") return value.toWellFormed();
+  if (value === null) return null;
+  if (Array.isArray(value)) return value.map(wellFormed);
+  return Object.fromEntries(Object.entries(value).map(([key, item]) => [key, wellFormed(item)]));
+}
+
 let accepted = 0;
 let rejected = 0;
 let slowest = 0;
@@ -138,10 +147,16 @@ for (let iteration = 0; iteration < iterations; iteration++) {
     if (typeof doc?.root?.name !== "string") failure = "returned no root";
     accepted++;
     const expected = JSON.stringify(doc);
-    for (const options of [undefined, { declaration: true }]) {
+    for (const options of [undefined, { declaration: true }, { indent: "  " }]) {
       if (JSON.stringify(parse(serialize(doc, options))) !== expected) {
         failure ??= `round trip changed the tree (${JSON.stringify(options)})`;
       }
+    }
+    // UTF-8 can't hold lone surrogates: serializeToBytes() writes them as U+FFFD, as documented.
+    const expectedBytes = input.isWellFormed() ? expected : JSON.stringify(wellFormed(doc));
+    const bytesOptions = { indent: "\t", declaration: true };
+    if (JSON.stringify(parse(serializeToBytes(doc, bytesOptions))) !== expectedBytes) {
+      failure ??= "round trip through serializeToBytes() changed the tree";
     }
   } catch (error) {
     if (error instanceof XmlError) rejected++;
@@ -256,10 +271,12 @@ let written = 0;
 let refused = 0;
 for (let iteration = 0; iteration < iterations; iteration++) {
   const input = tree(3);
+  // Every other tree is written indented: the added whitespace must vanish on parsing too.
+  const options = iteration % 2 === 0 ? undefined : { indent: "  " };
   let failure;
   let out;
   try {
-    out = serialize(input);
+    out = serialize(input, options);
     written++;
   } catch (error) {
     if (error instanceof TypeError || error instanceof RangeError) refused++;
@@ -277,7 +294,10 @@ for (let iteration = 0; iteration < iterations; iteration++) {
   }
   if (failure !== undefined) {
     mkdirSync("bench/results", { recursive: true });
-    writeFileSync("bench/results/fuzz-failure.json", JSON.stringify({ input, out }, null, 1));
+    writeFileSync(
+      "bench/results/fuzz-failure.json",
+      JSON.stringify({ input, options, out }, null, 1),
+    );
     console.error(`FAIL at tree ${iteration} (SEED=${seed}): ${failure}`);
     console.error("tree written to bench/results/fuzz-failure.json");
     process.exit(1);

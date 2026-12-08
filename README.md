@@ -125,7 +125,7 @@ return new Response(serialize(doc, { declaration: true }), {
 });
 ```
 
-For every document `parse()` returns, `parse(serialize(doc))` deep-equals `doc`. The output is compact (no added whitespace), attribute values use double quotes, and the minimum is escaped:
+For every document `parse()` returns, `parse(serialize(doc))` deep-equals `doc`, with any options. By default the output is compact (no added whitespace). Attribute values use double quotes, and the minimum is escaped:
 
 | node         | written as                                                                                                                                                                          |
 | ------------ | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
@@ -134,26 +134,47 @@ For every document `parse()` returns, `parse(serialize(doc))` deep-equals `doc`.
 | element      | `<name/>` when `children` is `null`, otherwise `<name …>children</name>`                                                                                                            |
 | comment / PI | `<!--data-->`, `<?target data?>`                                                                                                                                                    |
 
-| option        | default | effect                                                                          |
-| ------------- | ------: | ------------------------------------------------------------------------------- |
-| `declaration` |   false | start with `<?xml version="1.0" encoding="UTF-8"?>`                             |
-| `maxDepth`    |     256 | element nesting depth; pass the value you parsed with if you raised it in parse |
+| option        | default | effect                                                                                    |
+| ------------- | ------: | ----------------------------------------------------------------------------------------- |
+| `declaration` |   false | start with `<?xml version="1.0" encoding="UTF-8"?>`                                       |
+| `indent`      |    none | indentation per level, for example `"  "` or `"\t"`; spaces and tabs only, `""` = compact |
+| `maxDepth`    |     256 | element nesting depth; pass the value you parsed with if you raised it in parse           |
 
-Trees you build or change yourself are checked. `serialize()` throws `TypeError` for anything that can't be written as well-formed XML: an invalid element, attribute or PI name, a duplicate attribute, `--` in a comment or a trailing `-`, `?>` in PI data, a PI named `xml`, an `attrs` array of odd length or with non-string values, `children` that isn't `null`, a string or an array, and a document whose `children` don't hold exactly one element, `doc.root`, or hold text. It throws `RangeError` for nesting deeper than `maxDepth`, which also stops cyclic trees. Messages never quote the tree's content.
+With `indent`, every child of element-only content goes on a line of its own, and so do top-level nodes and the declaration. An element with text among its children is written inline, with everything inside it, so text never changes. That whitespace sits only between markup, and the parser drops it again. There is no trailing newline:
+
+```xml
+<?xml version="1.0" encoding="UTF-8"?>
+<feed a="1">
+  <title>T &amp; U</title>
+  <entry>
+    <!--note-->
+    <p>mixed <b>bold</b> tail</p>
+    <empty/>
+  </entry>
+</feed>
+```
+
+Trees you build or change yourself are checked. `serialize()` throws `TypeError` for anything that can't be written as well-formed XML: an invalid element, attribute or PI name, a duplicate attribute, `--` in a comment or a trailing `-`, `?>` in PI data, a PI named `xml`, an `attrs` array of odd length or with non-string values, `children` that isn't `null`, a string or an array, and a document whose `children` don't hold exactly one element, `doc.root`, or hold text. It throws `RangeError` for nesting deeper than `maxDepth`, which also stops cyclic trees, and for an invalid option. Messages never quote the tree's content.
 
 A hand-built tree comes back from `parse(serialize(tree))` the way the parser normalizes it: adjacent strings merged, empty strings gone, empty `attrs` and `children` arrays turned into `null`, a lone text child folded into a string, CRLF in comments and PIs turned into LF, and leading whitespace of PI data dropped. Lone surrogates aren't checked, as in `parse()`.
 
 The result is one flat string, ready for a `Response` or `TextEncoder`.
 
-### `warmupSerializer()`
+### `serializeToBytes(input, options?)`
+
+`serialize()` encoded as UTF-8, the encoding the declaration names, as a `Uint8Array`. Same options and errors. Lone surrogates become U+FFFD, as with `TextEncoder`.
+
+### `warmupSerializer(options?)`
 
 Serializes two small built-in documents 16 times, once per isolate. Call it at module scope when one Worker serializes documents of different shapes, after `warmup()` if the Worker also parses different shapes:
 
 ```ts
 import { serialize, warmup, warmupSerializer } from "cf-optimized-xml-parser";
 warmup();
-warmupSerializer();
+warmupSerializer(); // or warmupSerializer({ indent: "  " }) for indented output
 ```
+
+Indented output has its own code path, so pass the `indent` you use; call it once per kind of output if the Worker writes both. Other options don't matter.
 
 It works like `warmup()` does for the parser. Without it, the first document that reaches new serializer paths (an SVG after RSS feeds) deoptimizes the serializer, and V8 compiles it again on the request thread. In a test on Cloudflare, warming up first cut the CPU of 140 serializations across seven document shapes from 149 ms to 95 ms. It costs about 2 ms at startup (`research/spikes/s6-serializer.md`). It is separate from `warmup()` so Workers that only parse don't bundle the serializer.
 
@@ -180,13 +201,13 @@ Deliberately out of scope:
 - **Character validity.** Control characters and lone surrogates aren't rejected: checking them would cost up to 3× on non-ASCII documents.
 - **XML 1.1** is refused; other `1.x` versions are processed as 1.0, as the spec allows.
 
-W3C XML Conformance Test Suite: 1,263 of 1,736 applicable tests pass. Every failure falls under the scope decisions above (`research/conformance.md`); `npm run conformance` runs it. All 1,174 suite documents that parse also round-trip: `parse(serialize(doc))` equals `doc`.
+W3C XML Conformance Test Suite: 1,263 of 1,736 applicable tests pass. Every failure falls under the scope decisions above (`research/conformance.md`); `npm run conformance` runs it. All 1,174 suite documents that parse also round-trip, compact and indented: `parse(serialize(doc))` equals `doc`.
 
 ## Security
 
 - Only the five predefined entities and character references are expanded, so output can't grow beyond the input (no billion-laughs or quadratic blowup), and nothing is ever fetched (no XXE).
 - Parsing is iterative and linear: deep nesting can't overflow the stack, and duplicate-attribute checks stay linear even with raised limits.
-- A seeded mutation fuzzer (`npm run fuzz`) checks that any input either parses or throws `XmlError`; CI runs 50,000 inputs on every push. Every input that parses must also round-trip through `serialize()`.
+- A seeded mutation fuzzer (`npm run fuzz`) checks that any input either parses or throws `XmlError`; CI runs 50,000 inputs on every push. Every input that parses must also round-trip through `serialize()`, compact, indented and as bytes.
 - `serialize()` checks names, comments and PIs and escapes text and attribute values, so no content of a tree can close a comment, a PI or an attribute early, or inject elements (the injection bugs other serializers had: `-->`, `?>`, `]]>`). A second fuzzer builds hostile trees and checks that each one either throws or parses back to the same tree. The walk is iterative; `maxDepth` bounds it and stops cyclic trees.
 - Names are values, never object keys, and `attributes()` returns a null-prototype object, so `__proto__` in a document is harmless.
 

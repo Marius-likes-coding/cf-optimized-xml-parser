@@ -53,6 +53,11 @@ export interface ParseOptions {
 export interface SerializeOptions {
   /** Start the output with `<?xml version="1.0" encoding="UTF-8"?>`. Default false. */
   declaration?: boolean;
+  /**
+   * Indentation per nesting level, spaces and tabs only (RangeError otherwise). Absent or "" means
+   * compact output. Elements with text among their children are written inline.
+   */
+  indent?: string;
   /** Maximum element nesting depth; deeper (or cyclic) trees throw RangeError. Default 256. */
   maxDepth?: number;
 }

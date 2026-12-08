@@ -3,6 +3,7 @@ import { FIXTURES, MATRIX } from "../../src/bench-fixtures.js";
 import {
   parse,
   serialize,
+  serializeToBytes,
   warmupSerializer,
   type XmlDocument,
   type XmlElement,
@@ -28,12 +29,15 @@ const pi = (target: string, data: string): XmlNode => ({
 /** A tree the type system wouldn't allow, as JavaScript callers can build. */
 const loose = (value: unknown): XmlNode => value as XmlNode;
 
-/** parse(serialize(doc)) must give back the same tree. */
+/** parse(serialize(doc)) must give back the same tree, with every option and as bytes. */
 function roundTrip(xml: string, maxDepth = 256): void {
   const doc = parse(xml, { maxDepth });
-  const out = serialize(doc, { maxDepth });
-  expect(parse(out, { maxDepth })).toEqual(doc);
+  expect(parse(serialize(doc, { maxDepth }), { maxDepth })).toEqual(doc);
   expect(parse(serialize(doc, { declaration: true, maxDepth }), { maxDepth })).toEqual(doc);
+  expect(parse(serialize(doc, { indent: "  ", maxDepth }), { maxDepth })).toEqual(doc);
+  expect(
+    parse(serializeToBytes(doc, { indent: "\t", declaration: true, maxDepth }), { maxDepth }),
+  ).toEqual(doc);
 }
 
 describe("serialize: round trip", () => {
@@ -127,6 +131,98 @@ const throwsType = (input: unknown): void => {
   expect(() => serialize(input as XmlNode)).toThrow(TypeError);
 };
 
+describe("serialize: indent", () => {
+  const xml =
+    '<!--c--><?pi d?><feed a="1"><title>T &amp; U</title><entry><id>1</id><!--n--><p>mixed <b>bold</b><i><x/></i> tail</p><e/></entry></feed>';
+
+  it("puts element-only content on indented lines and writes mixed content inline", () => {
+    expect(serialize(parse(xml), { indent: "  ", declaration: true })).toBe(
+      [
+        '<?xml version="1.0" encoding="UTF-8"?>',
+        "<!--c-->",
+        "<?pi d?>",
+        '<feed a="1">',
+        "  <title>T &amp; U</title>",
+        "  <entry>",
+        "    <id>1</id>",
+        "    <!--n-->",
+        "    <p>mixed <b>bold</b><i><x/></i> tail</p>",
+        "    <e/>",
+        "  </entry>",
+        "</feed>",
+      ].join("\n"),
+    );
+  });
+
+  it("indents with tabs, and fragments too", () => {
+    const { root } = parse("<a><b><c/></b></a>");
+    expect(serialize(root, { indent: "\t" })).toBe("<a>\n\t<b>\n\t\t<c/>\n\t</b>\n</a>");
+    expect(serialize("a & b", { indent: "  " })).toBe("a &amp; b");
+    expect(serialize(comment("c"), { indent: "  " })).toBe("<!--c-->");
+  });
+
+  it("keeps text exactly, also whitespace-only text and text deep inside mixed content", () => {
+    const tree = element("a", null, [
+      element("b", null, [element("c", null, [" "])]),
+      element("d", null, ["x", element("e", null, [element("f")]), " "]),
+    ]);
+    expect(serialize(tree, { indent: "  " })).toBe(
+      "<a>\n  <b>\n    <c>&#32;</c>\n  </b>\n  <d>x<e><f/></e>&#32;</d>\n</a>",
+    );
+  });
+
+  it("writes an empty children array as an empty element", () => {
+    expect(serialize(element("a", null, [element("b", null, [])]), { indent: " " })).toBe(
+      "<a>\n <b></b>\n</a>",
+    );
+  });
+
+  it("treats an empty indent as compact output", () => {
+    const doc = parse(xml);
+    expect(serialize(doc, { indent: "", declaration: true })).toBe(
+      serialize(doc, { declaration: true }),
+    );
+  });
+
+  it("accepts only spaces and tabs", () => {
+    for (const indent of ["\n", " x", "\u00A0", 2, null]) {
+      expect(() => serialize(element("a"), { indent: indent as string })).toThrow(RangeError);
+    }
+  });
+
+  it("round-trips a 300-deep tree", () => {
+    const depth = 300;
+    const doc = parse(`${"<a>".repeat(depth)}x${"</a>".repeat(depth)}`, { maxDepth: depth });
+    const out = serialize(doc, { indent: " ", maxDepth: depth });
+    expect(out.split("\n")).toHaveLength(2 * depth - 1);
+    expect(serialize(parse(out, { maxDepth: depth }), { maxDepth: depth })).toBe(
+      serialize(doc, { maxDepth: depth }),
+    );
+  });
+});
+
+describe("serializeToBytes", () => {
+  it("returns the UTF-8 of serialize()", () => {
+    const doc = parse("<a t='ü'>€ 😀<b/></a>");
+    for (const options of [undefined, { indent: "  ", declaration: true }]) {
+      expect(serializeToBytes(doc, options)).toEqual(
+        new TextEncoder().encode(serialize(doc, options)),
+      );
+    }
+  });
+
+  it("writes a lone surrogate as U+FFFD", () => {
+    expect([...serializeToBytes(element("a", null, "\uD800"))]).toEqual([
+      ...new TextEncoder().encode("<a>\uFFFD</a>"),
+    ]);
+  });
+
+  it("throws like serialize()", () => {
+    expect(() => serializeToBytes(element("a b"))).toThrow(TypeError);
+    expect(() => serializeToBytes(element("a"), { indent: "x" })).toThrow(RangeError);
+  });
+});
+
 describe("serialize: checks", () => {
   it("rejects invalid element and attribute names", () => {
     throwsType(element("a b"));
@@ -210,12 +306,15 @@ describe("serialize: checks", () => {
 });
 
 describe("warmupSerializer", () => {
-  it("runs once and leaves the serializer working", () => {
+  it("runs once per kind of output and leaves the serializer working", () => {
     expect(() => {
       warmupSerializer();
       warmupSerializer();
+      warmupSerializer({ indent: "  " });
+      warmupSerializer({ indent: "\t" });
     }).not.toThrow();
     expect(serialize(element("a", ["b", "1"], "c"))).toBe('<a b="1">c</a>');
+    expect(serialize(element("a", null, [element("b")]), { indent: " " })).toBe("<a>\n <b/>\n</a>");
   });
 
   // The warm-up only helps if its documents reach every serializer path (research/spikes/

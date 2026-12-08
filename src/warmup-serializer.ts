@@ -1,6 +1,6 @@
 import { parseString, resetParser } from "./parse-string.js";
 import { serialize } from "./serialize.js";
-import type { XmlDocument } from "./types.js";
+import type { SerializeOptions, XmlDocument } from "./types.js";
 
 /**
  * Serializer warm-up documents. Parsed once, then serialized, so V8 has type feedback for every
@@ -41,7 +41,8 @@ const TEXTS = ["a < b > c", "“a” & b"];
  */
 const CALLS = 16;
 
-let warmed = false;
+let warmedCompact = false;
+let warmedIndented = false;
 
 /**
  * Primes V8's type feedback for `serialize()`, once per isolate. Call it at module scope, where
@@ -50,11 +51,15 @@ let warmed = false;
  *   import { serialize, warmupSerializer } from "cf-optimized-xml-parser";
  *   warmupSerializer();
  *
- * Worth it when one Worker serializes documents of different shapes. Later calls do nothing.
+ * Worth it when one Worker serializes documents of different shapes. Indented output has a walk
+ * of its own: pass the `indent` you serialize with to warm that one up instead, and call it once
+ * per kind of output the Worker writes. Other options don't matter. Later calls for an
+ * already-warmed kind do nothing.
  */
-export function warmupSerializer(): void {
-  if (warmed) return;
-  warmed = true;
+export function warmupSerializer(options?: Pick<SerializeOptions, "indent">): void {
+  const indent = options?.indent;
+  const indented = indent !== undefined && indent !== "";
+  if (indented ? warmedIndented : warmedCompact) return;
   let documents: XmlDocument[];
   try {
     documents = [
@@ -64,24 +69,30 @@ export function warmupSerializer(): void {
   } finally {
     resetParser();
   }
+  const plain: SerializeOptions = indented ? { indent } : {};
+  const declaration: SerializeOptions = indented
+    ? { indent, declaration: true }
+    : { declaration: true };
   for (let index = 0; index < CALLS; index++) {
     const document = documents[(index >> 2) & 1] as XmlDocument;
     switch (index & 3) {
       case 0: {
-        serialize(document);
+        serialize(document, plain);
         break;
       }
       case 1: {
-        serialize(document, { declaration: true });
+        serialize(document, declaration);
         break;
       }
       case 2: {
-        serialize(document.root);
+        serialize(document.root, plain);
         break;
       }
       default: {
-        serialize(TEXTS[(index >> 2) & 1] as string);
+        serialize(TEXTS[(index >> 2) & 1] as string, plain);
       }
     }
   }
+  if (indented) warmedIndented = true;
+  else warmedCompact = true;
 }
