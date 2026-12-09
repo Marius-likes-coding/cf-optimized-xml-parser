@@ -15,10 +15,29 @@ a **base** with a **candidate**:
 Two checks put base and candidate into **one bench Worker** and alternate between them, so
 machine drift and hardware differences hit both alike instead of being compared across runs.
 
-| check         | where                                                                                                 | metrics                                                                                                                                                       | gate                                           |
-| ------------- | ----------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------- | ---------------------------------------------- |
-| `perf-local`  | local workerd on 16 runners in parallel, each measuring every fixture (`SHARD=i/16 npm run bench:pr`) | cold: CPU of the first 100 parses in fresh isolates, 640 isolates per variant (rss-small 3,840); warm: time per parse after tier-up, 16 isolates; 10 fixtures | cold ≥ 3% (🟢 from 2%), warm ≥ 5% (🟢 from 3%) |
-| `perf-remote` | 4 real Cloudflare Workers (`npm run bench:pr:remote`)                                                 | warm: CPU per parse, from Cloudflare's own per-request CPU time; 5 fixtures. Pull requests: only with the `perf-remote` label; always on `main`, nightly      | report only                                    |
+**Targets.** Each check measures several targets (`targets` in `bench/gates.json`):
+
+| target               | what it times                                         | local                               | remote                  |
+| -------------------- | ----------------------------------------------------- | ----------------------------------- | ----------------------- |
+| `parse`              | `parse(xml)`                                          | cold, warm, memory; all 10 fixtures | 5 fixtures              |
+| `serialize`          | `serialize(tree)`, compact (`src/bench-serialize.ts`) | cold, warm, memory; all 10 fixtures | rss-ascii, svg and soap |
+| `serialize indented` | `serialize(tree, { indent: "  " })`                   | cold; rss-ascii, svg and soap       | none                    |
+| `serialize bytes`    | `serializeToBytes(tree)`                              | cold; rss-ascii, svg and soap       | none                    |
+
+Serializer targets get the tree from the module's `prepare()`: the fixture is parsed once per
+isolate, before the timed calls, so their rows time only the serializer. Every target has its
+own pair of bench Workers locally (the parse rows run exactly as before); remotely, all targets
+share the same Workers under their own variant keys, and each Worker also runs the serializer's
+`warmup()`. Serializer rows read `serialize: svg` in the tables, and the same thresholds apply.
+A target whose module or export doesn't exist in the base (a change that adds it) is skipped
+with a note. `TARGETS=parse` (or any comma list of names) narrows a local run, like `FIXTURES`.
+The memory row of a serializer target is the retained output string: it catches a result that
+stays a rope (2–4× its flat size) instead of being flattened.
+
+| check         | where                                                                                                 | metrics                                                                                                                                                             | gate                                           |
+| ------------- | ----------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ---------------------------------------------- |
+| `perf-local`  | local workerd on 16 runners in parallel, each measuring every fixture (`SHARD=i/16 npm run bench:pr`) | cold: CPU of the first 100 calls in fresh isolates, 640 isolates per variant (rss-small 3,840); warm: time per call after tier-up, 16 isolates; per target as above | cold ≥ 3% (🟢 from 2%), warm ≥ 5% (🟢 from 3%) |
+| `perf-remote` | 4 real Cloudflare Workers (`npm run bench:pr:remote`)                                                 | warm: CPU per call, from Cloudflare's own per-request CPU time; per target as above. Pull requests: only with the `perf-remote` label; always on `main`, nightly    | report only                                    |
 
 **What runs.** A first job (`scope`) compares the change with its base. If it touches nothing
 the benchmarks measure (`src/`, `scripts/`, `bench/gates.json`, `package.json`, the lockfile,
@@ -27,7 +46,8 @@ and `perf-local` passes in seconds: docs, research and test-only pull requests d
 benchmark. Otherwise 16 shard runners each measure every fixture, paired as above, and the
 `perf-local` job merges the shards' reports (`scripts/bench-merge.mjs`), recomputes every row
 from all runners and applies the gate; a missing shard report fails it. A shard's own report is
-information only. Nightly and manual runs always measure. A pull request waits about 7 minutes.
+information only. Nightly and manual runs always measure. A pull request waits about 14 minutes,
+half of it for the serializer targets.
 
 A row is a **regression** only when the change reaches the threshold (cold 3%, warm 5%) **and**
 its 99% confidence interval lies above 0, so noise alone can't fail the check. Other statuses: 🟡
@@ -48,7 +68,7 @@ each runner. The last column splits the change by CPU vendor, so an effect that 
 hardware shows there instead of as a disagreement between runs.
 
 **Measuring on Cloudflare.** Add the label `perf-remote` to the pull request; the workflow
-reruns with the remote check (about 7 minutes).
+reruns with the remote check (10–17 minutes).
 
 **Intended slowdowns.** Add the label `perf-regression-accepted` to the pull request. The
 workflow reruns, still reports the regression (🔴 accepted), and passes. `perf-local` is a
@@ -71,8 +91,8 @@ Nothing gated depends on something a deployed Worker can't have:
 3. **Only production V8 flags.** Gated local runs use exactly `PROD_FLAGS`
    (`scripts/v8-profiles.mjs`): settings Cloudflare's production embedder already applies
    (compilation on the request thread). No tier pinning, `--expose-gc`, traces or inspector.
-4. **Cold is production-shaped.** 100 separate requests to a fresh isolate, one parse each, not
-   100 parses in one request (loop iterations drive V8's tier-up differently).
+4. **Cold is production-shaped.** 100 separate requests to a fresh isolate, one call each, not
+   100 calls in one request (loop iterations drive V8's tier-up differently).
 5. **Remote samples are steady-state.** The Worker reports how many parses its isolate already
    ran; rounds that hit a cold isolate are re-sent.
 6. **Memory is lab-only.** Retained-tree size needs `--expose-gc` and the inspector, which a
@@ -118,7 +138,10 @@ valid.
 **Warm** times its bursts the same way (thread CPU minus the isolate's median request without a
 parse). Each runner contributes one isolate; locally 12 isolates run in one process. Each
 isolate's change is the trimmed mean of its round ratios; the row shows their geometric mean with
-a t-interval over isolates (a percentile bootstrap over 16 isolates came out too narrow).
+a t-interval over isolates (a percentile bootstrap over 16 isolates came out too narrow). Each
+shard draws its own random schedule, and both variants run bursts of the same size. Serializer
+targets give both variants the same tree: each variant's `prepare()` runs, and if the results
+are equal as JSON, both use the first (calibration below).
 
 **On your machine.** Pin the run to cores whose hyperthread siblings stay idle, for example
 `taskset -c 4,5 npm run bench:pr` on an 8-core laptop where `cat
@@ -150,7 +173,8 @@ plan allows 10 ms per request), measure the per-request overhead with `count=0` 
 run rounds of one base and one candidate request in random order (a strict alternation can
 phase-lock with the garbage collector). A round counts only if both requests ran in the same
 warmed isolate and both tail events arrived. Every Worker calls each variant's `warmup()` at
-module scope. A run takes about 7 minutes; `bench/results/perf-remote-requests.json` logs every
+module scope. A run takes 10–17 minutes (about 7 before the serializer rows);
+`bench/results/perf-remote-requests.json` logs every
 request.
 
 Each run deploys its own Workers (`cfxp-bench-<run id>-w0…w3`), so runs never clobber each
@@ -226,6 +250,77 @@ measured ooxml at −5.3% locally and −2.3% (−4.4…+0.0) in CI; it couldn't
 gated rows of the seven A/A runs above stay ⚪ under these thresholds. A cold win between 2% and
 3% still needs the fixture's warm interval below 0, because code shape alone moves cold totals
 (history below).
+
+### Serializer targets (2026-12-09)
+
+**First A/A.** The perf run of PR #83 compared identical code on 16 runners:
+
+- parse rows and the serializer's cold rows were all ⚪; the largest cold serializer change
+  was 0.5%;
+- the serializer's warm rows leaned −5.4…+5.7%: ooxml-ascii and sitemap read 🔴, svg, soap and
+  s3-ascii 🟢, with the same sign on AMD and Intel runners.
+
+Three things were the same on every runner:
+
+- the warm schedule: the random stream was seeded by the fixture alone;
+- each variant's burst size, from its own calibration;
+- the order of the two trees: the base variant built its tree first in every isolate.
+
+The likely cause is the trees. The serializer walks its tree on every call, and two trees built
+one after the other sit differently in the heap. The parser reads one input string shared by
+both variants, and its rows didn't lean.
+
+**Fix.** Base and candidate serialize one tree. If a change alters what `prepare()` returns,
+each keeps its own. Each shard draws its own schedule, and both variants run bursts of the same
+size.
+
+**Local check.** A/A over 8 shards on the laptop, pinned:
+
+- before the fix: ooxml-ascii +3.9% and sitemap +2.8%, the same leans as in CI;
+- with the fix: −2.3…+1.8%, all ⚪.
+
+The shared tree alone and the per-shard schedule alone were each ⚪ too. Local intervals are
+±3–7%, so they can't tell which part mattered.
+
+**A/A runs.** 6 runs of identical code on 16 runners: PR #83's perf run after the fix and 5
+manual runs with `base=HEAD`. All 276 gated rows were ⚪, and no 99% interval excluded 0.
+
+| rows                    | rows | largest change | median 99% half-width | z spread |
+| ----------------------- | ---: | -------------: | --------------------: | -------: |
+| parse cold              |   60 | 1.6% rss-small |                ±0.70% |     1.05 |
+| serialize cold          |   60 | 1.4% rss-small |                ±0.80% |     0.95 |
+| serialize indented cold |   18 |           0.5% |                ±0.77% |     0.95 |
+| serialize bytes cold    |   18 |           0.9% |                ±0.74% |     1.03 |
+| parse warm              |   60 |       1.4% svg |                ±1.95% |     0.66 |
+| serialize warm          |   60 |       1.7% svg |                ±1.57% |     0.84 |
+
+z spread is the root mean square of change ÷ (half-width ÷ 2.576); 1 means the intervals are as
+wide as the scatter of the changes. No fixture leans any more: across the 6 runs, every warm
+fixture's mean change lies within ±0.25%, with both signs among the runs. That includes parse's
+soap, which leaned about −1% in nearly every A/A run since 2026-09-30 (calibration above); it
+averages +0.04% now. Warm intervals are about 1.2× wider than in October, and wider than the
+scatter needs (z spread 0.66–0.84). That makes the warm gate cautious, not wrong.
+
+On Cloudflare (report-only), the median 99% half-width was ±33% for the 20 parse rows (main's
+last 8 runs: ±26%) and ±18% for the 12 serializer rows. Five runs can't tell whether parse got
+wider because its Workers now also hold the serializer, or by chance. In 1 of the 5 manual runs,
+the remote check stopped with exit 2: one Worker had 0 of 30 usable rounds on s3-ascii. Main's
+remote check fails the same way now and then: 2 of its last 35 runs, plus one failed deploy.
+Each Worker now measures 8 pairs of target and fixture instead of 5, so it is more exposed to
+this.
+
+**Time.** A pull request's run went from about 7 to 13–14 minutes; the manual runs took 13–17
+minutes, and when the remote check runs, it can take longest (9.5–17 minutes). Per shard:
+
+| target             | minutes |
+| ------------------ | ------: |
+| parse              |     5.2 |
+| serialize          |       5 |
+| serialize indented |     1.1 |
+| serialize bytes    |     1.1 |
+
+rss-small's cold rows take 1.5 minutes per target. More shards wouldn't shorten the run, because
+every shard measures every fixture.
 
 ### History: the 1 ms clock (before 2026-10-01)
 
@@ -375,3 +470,21 @@ flags, ms, lower is better). Details, memory and methodology: `research/spikes/m
 txml decodes no entities and checks almost nothing; fast-xml-parser runs in `preserveOrder` mode.
 These numbers come from the earlier `bench:cold` loop (100 parses in one request); the paired
 checks above use one parse per request.
+
+Serializer (2026-12-09): total CPU over the first 100 calls, one call per request, the tree
+prepared once per isolate (`npm run bench:cold src/bench-serialize.ts#compact,bench/compare/serializers.ts#txml,bench/compare/serializers.ts#fastXmlParser`).
+Design and measurements: `research/spikes/s6-serializer.md`.
+
+| fixture (~100 KB)  | this serializer |    txml | fast-xml-parser |
+| ------------------ | --------------: | ------: | --------------: |
+| rss-ascii          |          **47** |      69 |             145 |
+| svg                |          **89** |     269 |             556 |
+| soap               |          **61** |     148 |             319 |
+| s3-ascii           |          **48** |      93 |             197 |
+| ooxml-ascii        |          **64** |     133 |             307 |
+| sitemap            |          **61** |     108 |             245 |
+| rss-small (3.5 KB) |             7.9 | **5.8** |            14.6 |
+
+On rss-small, txml is faster: about 50 µs per call after tier-up against 80 µs. At that size
+the serializer's fixed per-call work (option handling, name checks, emptying its state) weighs
+more than the writing itself; a candidate for the optimization loop.

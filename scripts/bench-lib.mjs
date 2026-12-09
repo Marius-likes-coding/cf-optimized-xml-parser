@@ -11,13 +11,14 @@
  * Base and candidate always run in the same process or Worker, interleaved, so machine drift
  * and hardware differences hit both alike.
  */
+import { buildSync } from "esbuild";
 import { execFileSync } from "node:child_process";
 import { createHash } from "node:crypto";
-import { readFileSync, rmSync } from "node:fs";
+import { existsSync, readFileSync, rmSync } from "node:fs";
 import { createRequire } from "node:module";
 import { resolve } from "node:path";
 
-import { mulberry32 } from "./bench-stats.mjs";
+import { mean, mulberry32 } from "./bench-stats.mjs";
 import { PROD_FLAGS, PROFILES } from "./v8-profiles.mjs";
 import { bundleWorker, inspect, startBenchWorkerd, startWorkerd } from "./workerd-run.mjs";
 
@@ -63,7 +64,12 @@ export function prepareBase(ref) {
   rmSync(BASE_DIR, { recursive: true, force: true });
   git("worktree", "prune");
   git("worktree", "add", "--quiet", "--detach", BASE_DIR, sha);
-  return { ref, sha: sha.slice(0, 7), path: resolve(BASE_DIR, "src/index.ts") };
+  return {
+    ref,
+    sha: sha.slice(0, 7),
+    root: resolve(BASE_DIR),
+    path: resolve(BASE_DIR, "src/index.ts"),
+  };
 }
 
 /** The candidate is the working tree, including uncommitted changes. */
@@ -72,7 +78,65 @@ export function candidateInfo() {
   return {
     ref: "working tree",
     sha: git("rev-parse", "--short=7", "HEAD") + (dirty ? "+dirty" : ""),
+    root: resolve("."),
     path: resolve("src/index.ts"),
+  };
+}
+
+/**
+ * The targets a paired run measures (bench/gates.json `targets`), each with its fixtures: its own
+ * list or `defaultFixtures`, narrowed by FIXTURES and TARGETS (comma lists) when set.
+ */
+export function selectTargets(targets, defaultFixtures) {
+  const onlyFixtures = process.env.FIXTURES?.split(",");
+  const onlyTargets = process.env.TARGETS?.split(",");
+  return targets
+    .filter((target) => !onlyTargets || onlyTargets.includes(target.name))
+    .map((target) => ({
+      ...target,
+      fixtures: (target.fixtures ?? defaultFixtures).filter(
+        (fixture) => !onlyFixtures || onlyFixtures.includes(fixture),
+      ),
+    }))
+    .filter((target) => target.fixtures.length > 0);
+}
+
+/**
+ * Whether a module exists and exports `name`, read from esbuild's metafile: a base from before
+ * a target existed (no src/bench-serialize.ts, or no `indented` yet) can't be compared.
+ */
+export function hasExport(path, name) {
+  if (!existsSync(path)) return false;
+  const result = buildSync({
+    entryPoints: [path],
+    bundle: true,
+    write: false,
+    metafile: true,
+    format: "esm",
+    platform: "neutral",
+    logLevel: "silent",
+  });
+  return Object.values(result.metafile.outputs).some((output) => output.exports.includes(name));
+}
+
+/** A target's base and candidate variants, or a note saying why the base can't be measured. */
+export function targetVariants(target, base, candidate) {
+  const basePath = resolve(base.root, target.module);
+  if (!hasExport(basePath, target.export)) {
+    return {
+      note: `${target.name}: the base has no \`${target.module}\` export \`${target.export}\`, so it isn't measured (new in this change).`,
+    };
+  }
+  return {
+    variants: [
+      { key: "base", path: basePath, exportName: target.export, group: target.name },
+      {
+        key: "cand",
+        path: resolve(candidate.root, target.module),
+        exportName: target.export,
+        group: target.name,
+      },
+    ],
   };
 }
 
@@ -91,6 +155,12 @@ export function candidateInfo() {
  * fixture, on that variant's first request for the fixture, before the timer starts; callers
  * send that first request with count=0 (cold isolates do, and measureWarm primes each variant),
  * so its CPU stays out of the samples. Parse variants export no `prepare` and are unchanged.
+ *
+ * Variants with the same `group` (base and candidate of one target) then use one prepared value
+ * if theirs are equal as JSON: in warm and remote runs both copies serialize the very same tree.
+ * Two trees built one after the other sit differently in the heap, and that made identical
+ * serializer copies differ by up to ±6% in A/A runs (2026-12-09). If a change alters what
+ * `prepare` returns, each variant keeps its own value.
  */
 export function benchWorkerSource(variants, { warmup = false } = {}) {
   // With warmup, each variant's warmup() (if it exports one) runs at module scope, as the README
@@ -113,16 +183,31 @@ export function benchWorkerSource(variants, { warmup = false } = {}) {
   const prepareTable = variants
     .map((variant, index) => `${JSON.stringify(variant.key)}: p${index}`)
     .join(", ");
+  const groupTable = variants
+    .map(
+      (variant) =>
+        `${JSON.stringify(variant.key)}: ${JSON.stringify(variant.group ?? variant.key)}`,
+    )
+    .join(", ");
   return `${imports}
 import { MATRIX } from ${JSON.stringify(FIXTURES_MODULE)};
 const VARIANTS = { ${table} };
 const PREPARE = { ${prepareTable} };
+const GROUP = { ${groupTable} };
 const inputs = new Map();
 const parsesByVariant = new Map();
 let isolate;
 let requests = 0;
 // Not exported: workerd treats every named export of the main module as an entrypoint.
 let sink = null;
+
+function sameJson(a, b) {
+  try {
+    return JSON.stringify(a) === JSON.stringify(b);
+  } catch {
+    return false;
+  }
+}
 
 /** The fixture as a fetch() body delivers it: built once per isolate, then read through Response. */
 async function input(name, kind) {
@@ -139,7 +224,7 @@ async function input(name, kind) {
         if (value.charCodeAt(index) > 255) { twoByte = true; break; }
       }
     }
-    entry = { value, length: value.length, twoByte, prepared: new Map() };
+    entry = { value, length: value.length, twoByte, prepared: new Map(), shared: new Map() };
     inputs.set(key, entry);
   }
   return entry;
@@ -172,6 +257,9 @@ export default {
         argument = entry.prepared.get(key);
         if (argument === undefined) {
           argument = prepare(entry.value);
+          const shared = entry.shared.get(GROUP[key]);
+          if (shared === undefined) entry.shared.set(GROUP[key], argument);
+          else if (sameJson(shared, argument)) argument = shared;
           entry.prepared.set(key, argument);
         }
       }
@@ -324,6 +412,9 @@ export async function measureCold({
  * varies by ±`jitter`. With a fixed order and fixed burst sizes, the garbage collector can fall
  * into step with the schedule and keep charging one variant: A/A runs on GitHub runners showed
  * per-fixture leans of 1–2% that repeated from run to run and reached ±6% in all 4 isolates.
+ * The random stream depends on the fixture and `seed`; CI shards pass their own seed, so no two
+ * runners share a schedule. With one seed for all shards, the same lean repeated on every
+ * runner and no interval could include it (serializer rows, ±5%, 2026-12-09).
  */
 export async function measureWarm({
   scripts,
@@ -335,6 +426,7 @@ export async function measureWarm({
   jitter = 0,
   warmupRounds = 3,
   input = "string",
+  seed = 0,
 }) {
   const workers = Array.from({ length: isolates }, (_, index) => ({
     name: `warm${index}`,
@@ -366,7 +458,7 @@ export async function measureWarm({
         for (const key of keys) await workerd.call(name, { v: key, fixture, count: 0, input });
       }
       const random = mulberry32(
-        [...fixture].reduce((hash, char) => Math.imul(hash, 31) + char.codePointAt(0), 7),
+        [...fixture].reduce((hash, char) => Math.imul(hash, 31) + char.codePointAt(0), 7) ^ seed,
       );
       // Burst size per isolate and variant, so one burst takes about burstMs.
       const counts = [];
@@ -381,6 +473,13 @@ export async function measureWarm({
           }
           perKey[key] = Math.max(1, Math.round((count * burstMs) / Math.max(ms, 1)));
         }
+        // One burst size for all variants (their geometric mean), so a calibration that happened
+        // to catch a GC can't give one variant systematically longer bursts.
+        const shared = Math.max(
+          1,
+          Math.round(Math.exp(mean(keys.map((key) => Math.log(perKey[key]))))),
+        );
+        for (const key of keys) perKey[key] = shared;
         counts.push(perKey);
       }
       const perIsolate = workers.map(() => Object.fromEntries(keys.map((key) => [key, []])));

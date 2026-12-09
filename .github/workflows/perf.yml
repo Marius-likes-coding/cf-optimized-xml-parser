@@ -75,7 +75,7 @@ jobs:
     if: needs.scope.outputs.bench == 'true'
     name: perf-local shard ${{ matrix.shard }}/${{ strategy.job-total }}
     runs-on: ubuntu-latest
-    timeout-minutes: 20
+    timeout-minutes: 30
     strategy:
       fail-fast: false
       matrix:
@@ -85,8 +85,9 @@ jobs:
         with:
           fetch-depth: 0
       - uses: ./.github/actions/setup
-      # Every shard measures every fixture (bench-merge.mjs combines the runners). taskset keeps
-      # workerd off vCPU 0, where the runner agent works; it narrowed A/A intervals slightly.
+      # Every shard measures every target and fixture (bench-merge.mjs combines the runners).
+      # taskset keeps workerd off vCPU 0, where the runner agent works; it narrowed A/A intervals
+      # slightly.
       - run: taskset -c "1-$(($(nproc) - 1))" npm run bench:pr
         env:
           SHARD: ${{ matrix.shard }}/${{ strategy.job-total }}

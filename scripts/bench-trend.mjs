@@ -6,6 +6,8 @@
  */
 import { execFileSync } from "node:child_process";
 
+import { rowLabel } from "./bench-stats.mjs";
+
 const filter = process.argv[2] ?? "";
 const ref = "origin/bench-history";
 const git = (args) => execFileSync("git", args, { stdio: "pipe" }).toString();
@@ -31,7 +33,8 @@ for (const f of files) {
   const data = JSON.parse(git(["show", `${ref}:${f}`]));
   // Paired reports (scripts/bench-pr.mjs, bench-remote.mjs): the candidate's absolute value.
   for (const r of data.rows ?? []) {
-    const name = `${r.metric} > ${r.fixture}`;
+    // Parse rows keep their old names ("total-100 > svg"); others: "total-100 > serialize: svg".
+    const name = `${r.metric} > ${rowLabel(r)}`;
     if (filter && !name.includes(filter)) continue;
     console.log(
       `${f}  ${name}  ${r.cand.toFixed(2)} ${r.unit}  (${r.changePct >= 0 ? "+" : ""}${r.changePct.toFixed(1)}% vs ${data.base.sha})`,

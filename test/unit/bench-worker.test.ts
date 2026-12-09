@@ -19,12 +19,27 @@ describe("remote bench worker", () => {
     expect(body.count).toBe(0);
   });
 
-  it("rejects unknown fixtures and bad counts", async () => {
+  it("serializes a fixture's tree count times with op=serialize", async () => {
+    const { status, body } = await get("/run?fixture=tiny-1k&count=3&op=serialize");
+    expect(status).toBe(200);
+    expect(body).toMatchObject({ fixture: "tiny-1k", count: 3, op: "serialize" });
+    expect(body.length).toBeGreaterThan(0);
+    const empty = await get("/run?fixture=tiny-1k&count=0&op=serialize");
+    expect(empty.body).toMatchObject({ count: 0, length: 0 });
+  });
+
+  it("reports its version", async () => {
+    const { body } = await get("/health");
+    expect(body).toEqual({ ok: true, version: "remote-bench-v4" });
+  });
+
+  it("rejects unknown fixtures, bad counts and unknown ops", async () => {
     for (const query of [
       "fixture=nope&count=1",
       "fixture=tiny-1k&count=-1",
       "fixture=tiny-1k&count=1.5",
       `fixture=tiny-1k&count=${String(2 ** 20 + 1)}`,
+      "fixture=tiny-1k&count=1&op=nope",
     ]) {
       const { status } = await get(`/run?${query}`);
       expect(status, query).toBe(400);

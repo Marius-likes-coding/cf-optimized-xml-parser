@@ -2,7 +2,9 @@
 /**
  * Paired remote benchmark on real Cloudflare Workers, report-only: base (default: merge-base
  * with origin/main) against the working tree, in the same bench Worker that `npm run bench:pr`
- * runs locally (each variant's warmup() at module scope).
+ * runs locally (each variant's warmup() at module scope). Every target in bench/gates.json
+ * `remote.targets` (parse, serialize) has its base and cand copies in the same Workers, under
+ * its own variant keys, and gets its own rows.
  *
  * Why report-only, and why several Workers: on Cloudflare, two identical copies of the parser in
  * one isolate settle at steady-state speeds up to ~35% apart, depending on the isolate's history
@@ -24,7 +26,7 @@
  *      and both requests ran in the same warmed isolate; others are re-sent.
  *
  * Usage: npm run bench:pr:remote   (locally after `wrangler login`)
- *   env: BASE (ref), FIXTURES, WORKERS, ROUNDS, PACE_MS, BENCH_WORKER_NAME (prefix),
+ *   env: BASE (ref), FIXTURES, TARGETS, WORKERS, ROUNDS, PACE_MS, BENCH_WORKER_NAME (prefix),
  *        KEEP_WORKER=1, CLOUDFLARE_ACCOUNT_ID (default: account_id in wrangler.toml),
  *        CLOUDFLARE_API_TOKEN (CI; needs Workers Scripts Edit and Workers Tail Read)
  * Writes bench/results/perf-remote.json (+ perf-remote-requests.json, every request); prints
@@ -48,11 +50,12 @@ import {
   prepareBase,
   renderReport,
   resolveBase,
+  selectTargets,
+  targetVariants,
   trimmedMean,
 } from "./bench-lib.mjs";
 
 const gates = GATES.remote.warm;
-const fixtures = process.env.FIXTURES ? process.env.FIXTURES.split(",") : GATES.remote.fixtures;
 const workerCount = Number(process.env.WORKERS ?? GATES.remote.workers);
 const rounds = Number(process.env.ROUNDS ?? gates.rounds);
 const paceMs = Number(process.env.PACE_MS ?? gates.paceMs);
@@ -215,9 +218,13 @@ function workerContext(name, layout) {
   return ctx;
 }
 
-/** Measures one fixture on one Worker; returns the per-request CPU pairs and overheads. */
-async function measureFixture(ctx, fixture) {
-  const { run, tail } = ctx;
+/**
+ * Measures one fixture of one target on one Worker; returns the per-request CPU pairs and
+ * overheads. `keys` names the target's base and cand variants in the bench Worker.
+ */
+async function measureFixture(ctx, fixture, keys) {
+  const { tail } = ctx;
+  const run = (variant, ...rest) => ctx.run(keys[variant] ?? variant, ...rest);
   // 1. Warm both variants on this fixture in the answering isolate (the Worker counts parses
   //    per variant and fixture, so a new document shape gets its own tier-up here).
   let count = gates.warmupCount;
@@ -322,10 +329,22 @@ function combine(perWorker, iterations = 4000) {
 
 const base = prepareBase(resolveBase());
 const candidate = candidateInfo();
-const variants = {
-  base: { key: "base", path: base.path },
-  cand: { key: "cand", path: candidate.path },
-};
+const notes = [];
+/** Each measured target with its fixtures and its variant keys: "base"/"cand" for parse. */
+const targets = [];
+const variants = { base: [], cand: [] };
+for (const target of selectTargets(GATES.remote.targets, GATES.remote.fixtures)) {
+  const { variants: pair, note } = targetVariants(target, base, candidate);
+  if (note) {
+    notes.push(note);
+    continue;
+  }
+  const prefix = target.name === "parse" ? "" : `${target.name.replaceAll(" ", "-")}-`;
+  const keys = { base: `${prefix}base`, cand: `${prefix}cand` };
+  for (const variant of pair) variants[variant.key].push({ ...variant, key: keys[variant.key] });
+  targets.push({ ...target, keys });
+}
+// Both copy orders, per target: [base, cand] in half the Workers, [cand, base] in the others.
 const layouts = [
   ["base", "cand"],
   ["cand", "base"],
@@ -333,16 +352,16 @@ const layouts = [
 mkdirSync(WORK_DIR, { recursive: true });
 const bundles = [];
 for (const [index, layout] of layouts.entries()) {
-  const bundle = await buildBenchWorker(
-    layout.map((key) => variants[key]),
-    { warmup: true },
-  );
+  const ordered = variants.base.flatMap((_, t) => layout.map((side) => variants[side][t]));
+  const bundle = await buildBenchWorker(ordered, { warmup: true });
   writeFileSync(`${WORK_DIR}/worker-${index}.mjs`, bundle.script);
   bundles.push(bundle);
 }
 console.error(
   `base ${base.ref} (${base.sha}) → candidate ${candidate.sha}, ${workerCount} Workers, bench Workers ${bundles.map((b) => b.hash).join(", ")}`,
 );
+/** What every Worker measures, in order. */
+const jobs = targets.flatMap((target) => target.fixtures.map((fixture) => ({ target, fixture })));
 
 const workers = Array.from({ length: workerCount }, (_, index) =>
   workerContext(`${prefix}-w${index}`, index % layouts.length),
@@ -370,19 +389,20 @@ try {
     workers.map(async (w) => {
       await w.ready();
       const results = [];
-      for (const fixture of fixtures) {
-        console.error(`${w.name}: ${fixture}`);
-        results.push(await measureFixture(w, fixture));
+      for (const { target, fixture } of jobs) {
+        console.error(`${w.name}: ${target.name} ${fixture}`);
+        results.push(await measureFixture(w, fixture, target.keys));
       }
       return results;
     }),
   );
-  const rows = fixtures.map((fixture, index) => {
+  const rows = jobs.map(({ target, fixture }, index) => {
     const perWorker = measured.map((results) => results[index]);
     const stats = combine(perWorker);
     const perParseUs = (w, pick) =>
       ((trimmedMean(w.pairs.map(pick)) - mean(w.empties)) * 1000) / w.count;
     return {
+      target: target.name,
       metric: "remote-warm",
       fixture,
       unit: "µs",
@@ -413,6 +433,7 @@ try {
     paceMs,
     rows,
     notes: [
+      ...notes,
       `Report only: on Cloudflare, identical parser copies in one isolate differ by up to ~35% depending on the isolate's history, so ${workerCount} fresh Workers (both copy orders) are combined; "per Worker" shows each Worker's change in %.`,
     ],
   });
