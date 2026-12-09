@@ -68,7 +68,7 @@ each runner. The last column splits the change by CPU vendor, so an effect that 
 hardware shows there instead of as a disagreement between runs.
 
 **Measuring on Cloudflare.** Add the label `perf-remote` to the pull request; the workflow
-reruns with the remote check (about 7 minutes).
+reruns with the remote check (10–17 minutes).
 
 **Intended slowdowns.** Add the label `perf-regression-accepted` to the pull request. The
 workflow reruns, still reports the regression (🔴 accepted), and passes. `perf-local` is a
@@ -173,7 +173,8 @@ plan allows 10 ms per request), measure the per-request overhead with `count=0` 
 run rounds of one base and one candidate request in random order (a strict alternation can
 phase-lock with the garbage collector). A round counts only if both requests ran in the same
 warmed isolate and both tail events arrived. Every Worker calls each variant's `warmup()` at
-module scope. A run takes about 7 minutes; `bench/results/perf-remote-requests.json` logs every
+module scope. A run takes 10–17 minutes (about 7 before the serializer rows);
+`bench/results/perf-remote-requests.json` logs every
 request.
 
 Each run deploys its own Workers (`cfxp-bench-<run id>-w0…w3`), so runs never clobber each
@@ -279,9 +280,37 @@ size.
 - with the fix: −2.3…+1.8%, all ⚪.
 
 The shared tree alone and the per-shard schedule alone were each ⚪ too. Local intervals are
-±3–7%, so they can't tell which part mattered, and CI A/A runs decide.
+±3–7%, so they can't tell which part mattered.
 
-**Time.** A pull request's run went from about 7 to 14 minutes. Per shard:
+**A/A runs.** 6 runs of identical code on 16 runners: PR #83's perf run after the fix and 5
+manual runs with `base=HEAD`. All 276 gated rows were ⚪, and no 99% interval excluded 0.
+
+| rows                    | rows | largest change | median 99% half-width | z spread |
+| ----------------------- | ---: | -------------: | --------------------: | -------: |
+| parse cold              |   60 | 1.6% rss-small |                ±0.70% |     1.05 |
+| serialize cold          |   60 | 1.4% rss-small |                ±0.80% |     0.95 |
+| serialize indented cold |   18 |           0.5% |                ±0.77% |     0.95 |
+| serialize bytes cold    |   18 |           0.9% |                ±0.74% |     1.03 |
+| parse warm              |   60 |       1.4% svg |                ±1.95% |     0.66 |
+| serialize warm          |   60 |       1.7% svg |                ±1.57% |     0.84 |
+
+z spread is the root mean square of change ÷ (half-width ÷ 2.576); 1 means the intervals are as
+wide as the scatter of the changes. No fixture leans any more: across the 6 runs, every warm
+fixture's mean change lies within ±0.25%, with both signs among the runs. That includes parse's
+soap, which leaned about −1% in nearly every A/A run since 2026-09-30 (calibration above); it
+averages +0.04% now. Warm intervals are about 1.2× wider than in October, and wider than the
+scatter needs (z spread 0.66–0.84). That makes the warm gate cautious, not wrong.
+
+On Cloudflare (report-only), the median 99% half-width was ±33% for the 20 parse rows (main's
+last 8 runs: ±26%) and ±18% for the 12 serializer rows. Five runs can't tell whether parse got
+wider because its Workers now also hold the serializer, or by chance. In 1 of the 5 manual runs,
+the remote check stopped with exit 2: one Worker had 0 of 30 usable rounds on s3-ascii. Main's
+remote check fails the same way now and then: 2 of its last 35 runs, plus one failed deploy.
+Each Worker now measures 8 pairs of target and fixture instead of 5, so it is more exposed to
+this.
+
+**Time.** A pull request's run went from about 7 to 13–14 minutes; the manual runs took 13–17
+minutes, and when the remote check runs, it can take longest (9.5–17 minutes). Per shard:
 
 | target             | minutes |
 | ------------------ | ------: |

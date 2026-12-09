@@ -207,3 +207,11 @@ ran the same schedule, with burst sizes from each variant's own calibration.
 Now both variants serialize one tree, when their `prepare()` results are equal as JSON. Each
 shard draws its own schedule, and both variants run bursts of the same size. Local A/A over 8
 shards: all ⚪. bench/README.md, "Serializer targets", has the details.
+
+**Calibration.** 6 CI A/A runs of the fixed harness: PR #83's run and 5 manual runs. All 276
+gated rows were ⚪, and no interval excluded 0. Median 99% half-widths:
+- cold: ±0.70% for parse, ±0.74–0.80% for the serializer;
+- warm: ±1.95% for parse, ±1.57% for the serializer.
+
+The remote serializer rows spread ±18%, report-only. One manual run's remote check stopped with
+exit 2 (too few usable rounds on one Worker), a flake main's nightly also shows.
