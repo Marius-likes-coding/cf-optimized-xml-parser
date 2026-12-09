@@ -46,7 +46,8 @@ and `perf-local` passes in seconds: docs, research and test-only pull requests d
 benchmark. Otherwise 16 shard runners each measure every fixture, paired as above, and the
 `perf-local` job merges the shards' reports (`scripts/bench-merge.mjs`), recomputes every row
 from all runners and applies the gate; a missing shard report fails it. A shard's own report is
-information only. Nightly and manual runs always measure. A pull request waits about 7 minutes.
+information only. Nightly and manual runs always measure. A pull request waits about 14 minutes,
+half of it for the serializer targets.
 
 A row is a **regression** only when the change reaches the threshold (cold 3%, warm 5%) **and**
 its 99% confidence interval lies above 0, so noise alone can't fail the check. Other statuses: 🟡
@@ -137,7 +138,10 @@ valid.
 **Warm** times its bursts the same way (thread CPU minus the isolate's median request without a
 parse). Each runner contributes one isolate; locally 12 isolates run in one process. Each
 isolate's change is the trimmed mean of its round ratios; the row shows their geometric mean with
-a t-interval over isolates (a percentile bootstrap over 16 isolates came out too narrow).
+a t-interval over isolates (a percentile bootstrap over 16 isolates came out too narrow). Each
+shard draws its own random schedule, and both variants run bursts of the same size. Serializer
+targets give both variants the same tree: each variant's `prepare()` runs, and if the results
+are equal as JSON, both use the first (calibration below).
 
 **On your machine.** Pin the run to cores whose hyperthread siblings stay idle, for example
 `taskset -c 4,5 npm run bench:pr` on an 8-core laptop where `cat
@@ -245,6 +249,49 @@ measured ooxml at −5.3% locally and −2.3% (−4.4…+0.0) in CI; it couldn't
 gated rows of the seven A/A runs above stay ⚪ under these thresholds. A cold win between 2% and
 3% still needs the fixture's warm interval below 0, because code shape alone moves cold totals
 (history below).
+
+### Serializer targets (2026-12-09)
+
+**First A/A.** The perf run of PR #83 compared identical code on 16 runners:
+
+- parse rows and the serializer's cold rows were all ⚪; the largest cold serializer change
+  was 0.5%;
+- the serializer's warm rows leaned −5.4…+5.7%: ooxml-ascii and sitemap read 🔴, svg, soap and
+  s3-ascii 🟢, with the same sign on AMD and Intel runners.
+
+Three things were the same on every runner:
+
+- the warm schedule: the random stream was seeded by the fixture alone;
+- each variant's burst size, from its own calibration;
+- the order of the two trees: the base variant built its tree first in every isolate.
+
+The likely cause is the trees. The serializer walks its tree on every call, and two trees built
+one after the other sit differently in the heap. The parser reads one input string shared by
+both variants, and its rows didn't lean.
+
+**Fix.** Base and candidate serialize one tree. If a change alters what `prepare()` returns,
+each keeps its own. Each shard draws its own schedule, and both variants run bursts of the same
+size.
+
+**Local check.** A/A over 8 shards on the laptop, pinned:
+
+- before the fix: ooxml-ascii +3.9% and sitemap +2.8%, the same leans as in CI;
+- with the fix: −2.3…+1.8%, all ⚪.
+
+The shared tree alone and the per-shard schedule alone were each ⚪ too. Local intervals are
+±3–7%, so they can't tell which part mattered, and CI A/A runs decide.
+
+**Time.** A pull request's run went from about 7 to 14 minutes. Per shard:
+
+| target             | minutes |
+| ------------------ | ------: |
+| parse              |     5.2 |
+| serialize          |       5 |
+| serialize indented |     1.1 |
+| serialize bytes    |     1.1 |
+
+rss-small's cold rows take 1.5 minutes per target. More shards wouldn't shorten the run, because
+every shard measures every fixture.
 
 ### History: the 1 ms clock (before 2026-10-01)
 

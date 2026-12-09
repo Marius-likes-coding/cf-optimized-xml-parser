@@ -18,7 +18,7 @@ import { existsSync, readFileSync, rmSync } from "node:fs";
 import { createRequire } from "node:module";
 import { resolve } from "node:path";
 
-import { mulberry32 } from "./bench-stats.mjs";
+import { mean, mulberry32 } from "./bench-stats.mjs";
 import { PROD_FLAGS, PROFILES } from "./v8-profiles.mjs";
 import { bundleWorker, inspect, startBenchWorkerd, startWorkerd } from "./workerd-run.mjs";
 
@@ -129,8 +129,13 @@ export function targetVariants(target, base, candidate) {
   }
   return {
     variants: [
-      { key: "base", path: basePath, exportName: target.export },
-      { key: "cand", path: resolve(candidate.root, target.module), exportName: target.export },
+      { key: "base", path: basePath, exportName: target.export, group: target.name },
+      {
+        key: "cand",
+        path: resolve(candidate.root, target.module),
+        exportName: target.export,
+        group: target.name,
+      },
     ],
   };
 }
@@ -150,6 +155,12 @@ export function targetVariants(target, base, candidate) {
  * fixture, on that variant's first request for the fixture, before the timer starts; callers
  * send that first request with count=0 (cold isolates do, and measureWarm primes each variant),
  * so its CPU stays out of the samples. Parse variants export no `prepare` and are unchanged.
+ *
+ * Variants with the same `group` (base and candidate of one target) then use one prepared value
+ * if theirs are equal as JSON: in warm and remote runs both copies serialize the very same tree.
+ * Two trees built one after the other sit differently in the heap, and that made identical
+ * serializer copies differ by up to ±6% in A/A runs (2026-12-09). If a change alters what
+ * `prepare` returns, each variant keeps its own value.
  */
 export function benchWorkerSource(variants, { warmup = false } = {}) {
   // With warmup, each variant's warmup() (if it exports one) runs at module scope, as the README
@@ -172,16 +183,31 @@ export function benchWorkerSource(variants, { warmup = false } = {}) {
   const prepareTable = variants
     .map((variant, index) => `${JSON.stringify(variant.key)}: p${index}`)
     .join(", ");
+  const groupTable = variants
+    .map(
+      (variant) =>
+        `${JSON.stringify(variant.key)}: ${JSON.stringify(variant.group ?? variant.key)}`,
+    )
+    .join(", ");
   return `${imports}
 import { MATRIX } from ${JSON.stringify(FIXTURES_MODULE)};
 const VARIANTS = { ${table} };
 const PREPARE = { ${prepareTable} };
+const GROUP = { ${groupTable} };
 const inputs = new Map();
 const parsesByVariant = new Map();
 let isolate;
 let requests = 0;
 // Not exported: workerd treats every named export of the main module as an entrypoint.
 let sink = null;
+
+function sameJson(a, b) {
+  try {
+    return JSON.stringify(a) === JSON.stringify(b);
+  } catch {
+    return false;
+  }
+}
 
 /** The fixture as a fetch() body delivers it: built once per isolate, then read through Response. */
 async function input(name, kind) {
@@ -198,7 +224,7 @@ async function input(name, kind) {
         if (value.charCodeAt(index) > 255) { twoByte = true; break; }
       }
     }
-    entry = { value, length: value.length, twoByte, prepared: new Map() };
+    entry = { value, length: value.length, twoByte, prepared: new Map(), shared: new Map() };
     inputs.set(key, entry);
   }
   return entry;
@@ -231,6 +257,9 @@ export default {
         argument = entry.prepared.get(key);
         if (argument === undefined) {
           argument = prepare(entry.value);
+          const shared = entry.shared.get(GROUP[key]);
+          if (shared === undefined) entry.shared.set(GROUP[key], argument);
+          else if (sameJson(shared, argument)) argument = shared;
           entry.prepared.set(key, argument);
         }
       }
@@ -383,6 +412,9 @@ export async function measureCold({
  * varies by ±`jitter`. With a fixed order and fixed burst sizes, the garbage collector can fall
  * into step with the schedule and keep charging one variant: A/A runs on GitHub runners showed
  * per-fixture leans of 1–2% that repeated from run to run and reached ±6% in all 4 isolates.
+ * The random stream depends on the fixture and `seed`; CI shards pass their own seed, so no two
+ * runners share a schedule. With one seed for all shards, the same lean repeated on every
+ * runner and no interval could include it (serializer rows, ±5%, 2026-12-09).
  */
 export async function measureWarm({
   scripts,
@@ -394,6 +426,7 @@ export async function measureWarm({
   jitter = 0,
   warmupRounds = 3,
   input = "string",
+  seed = 0,
 }) {
   const workers = Array.from({ length: isolates }, (_, index) => ({
     name: `warm${index}`,
@@ -425,7 +458,7 @@ export async function measureWarm({
         for (const key of keys) await workerd.call(name, { v: key, fixture, count: 0, input });
       }
       const random = mulberry32(
-        [...fixture].reduce((hash, char) => Math.imul(hash, 31) + char.codePointAt(0), 7),
+        [...fixture].reduce((hash, char) => Math.imul(hash, 31) + char.codePointAt(0), 7) ^ seed,
       );
       // Burst size per isolate and variant, so one burst takes about burstMs.
       const counts = [];
@@ -440,6 +473,13 @@ export async function measureWarm({
           }
           perKey[key] = Math.max(1, Math.round((count * burstMs) / Math.max(ms, 1)));
         }
+        // One burst size for all variants (their geometric mean), so a calibration that happened
+        // to catch a GC can't give one variant systematically longer bursts.
+        const shared = Math.max(
+          1,
+          Math.round(Math.exp(mean(keys.map((key) => Math.log(perKey[key]))))),
+        );
+        for (const key of keys) perKey[key] = shared;
         counts.push(perKey);
       }
       const perIsolate = workers.map(() => Object.fromEntries(keys.map((key) => [key, []])));

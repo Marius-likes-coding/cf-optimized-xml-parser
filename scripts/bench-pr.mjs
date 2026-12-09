@@ -189,6 +189,8 @@ for (const target of targets) {
       rounds,
       burstMs: gates.warm.burstMs,
       jitter: gates.warm.jitter,
+      // Every shard its own schedule (measureWarm).
+      seed: Math.imul(shardIndex, 0x9e_37_79_b1),
     });
     for (const { fixture, perIsolate, timing } of warm) {
       timings.add(timing);

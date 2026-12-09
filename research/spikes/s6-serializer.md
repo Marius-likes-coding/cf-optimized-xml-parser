@@ -194,3 +194,16 @@ Locally, S5's criterion is met: the warm-up (~1 ms once) prevents recompiles (~1
 - the retained output as information, which catches a lost flatten.
 
 `perf-remote` reports compact on rss-ascii, svg and soap.
+
+**The first CI A/A leaned.** PR #83's own perf run compared identical code. Parse rows and the
+serializer's cold rows were ⚪. The serializer's warm rows leaned ±5%, the same way on every
+runner:
+- ooxml-ascii +5.1% and sitemap +5.7%, read as 🔴;
+- svg −3.0%, soap −3.7% and s3-ascii −5.4%, read as 🟢.
+
+Every warm isolate built the base tree first and the candidate tree second. Every runner also
+ran the same schedule, with burst sizes from each variant's own calibration.
+
+Now both variants serialize one tree, when their `prepare()` results are equal as JSON. Each
+shard draws its own schedule, and both variants run bursts of the same size. Local A/A over 8
+shards: all ⚪. bench/README.md, "Serializer targets", has the details.
