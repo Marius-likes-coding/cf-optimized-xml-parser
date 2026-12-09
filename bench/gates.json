@@ -12,6 +12,34 @@
       "sitemap",
       "entities"
     ],
+    "targets": [
+      {
+        "name": "parse",
+        "module": "src/index.ts",
+        "export": "parse",
+        "metrics": ["cold", "warm", "memory"]
+      },
+      {
+        "name": "serialize",
+        "module": "src/bench-serialize.ts",
+        "export": "compact",
+        "metrics": ["cold", "warm", "memory"]
+      },
+      {
+        "name": "serialize indented",
+        "module": "src/bench-serialize.ts",
+        "export": "indented",
+        "metrics": ["cold"],
+        "fixtures": ["rss-ascii", "svg", "soap"]
+      },
+      {
+        "name": "serialize bytes",
+        "module": "src/bench-serialize.ts",
+        "export": "bytes",
+        "metrics": ["cold"],
+        "fixtures": ["rss-ascii", "svg", "soap"]
+      }
+    ],
     "shards": 16,
     "cold": {
       "thresholdPct": 3,
@@ -48,6 +76,19 @@
   "remote": {
     "report": "Report only: never fails the check (see bench/README.md).",
     "fixtures": ["rss-ascii", "svg", "soap", "s3-ascii", "ooxml-ascii"],
+    "targets": [
+      {
+        "name": "parse",
+        "module": "src/index.ts",
+        "export": "parse"
+      },
+      {
+        "name": "serialize",
+        "module": "src/bench-serialize.ts",
+        "export": "compact",
+        "fixtures": ["rss-ascii", "svg", "soap"]
+      }
+    ],
     "workers": 4,
     "warm": {
       "thresholdPct": 10,

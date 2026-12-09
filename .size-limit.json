@@ -1,6 +1,19 @@
 [
   {
+    "name": "whole package",
     "path": "dist/index.js",
-    "limit": "30 kB"
+    "limit": "10 kB"
+  },
+  {
+    "name": "import { parse }: Workers that only parse",
+    "path": "dist/index.js",
+    "import": "{ parse }",
+    "limit": "6 kB"
+  },
+  {
+    "name": "import { parse, serialize }",
+    "path": "dist/index.js",
+    "import": "{ parse, serialize }",
+    "limit": "8 kB"
   }
 ]

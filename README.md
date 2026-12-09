@@ -229,6 +229,20 @@ txml decodes no entities and checks almost nothing; fast-xml-parser runs in `pre
 
 Documents containing any character above U+00FF are stored by V8 at two bytes per character, which doubles the input's memory but barely changes parse time.
 
+Serializing: total CPU over the first 100 `serialize()` calls in a fresh isolate, one call per request (`npm run bench:cold`, 2026-12-09). Each library writes the tree its own parser built. Milliseconds, lower is better:
+
+| document (~100 KB)   | this serializer |    txml | fast-xml-parser |
+| -------------------- | --------------: | ------: | --------------: |
+| RSS feed             |          **47** |      69 |             145 |
+| SVG, attribute-heavy |          **89** |     269 |             556 |
+| SOAP response        |          **61** |     148 |             319 |
+| S3 listing, minified |          **48** |      93 |             197 |
+| Word document body   |          **64** |     133 |             307 |
+| Sitemap              |          **61** |     108 |             245 |
+| RSS, 3.5 KB          |             7.9 | **5.8** |            14.6 |
+
+txml's `stringify` runs with entity encoding on, checks nothing, and gets a tree without comments (its parser keeps them as raw strings, which `stringify` would escape); fast-xml-parser uses its `XMLBuilder` in `preserveOrder` mode. On very small documents this serializer's checks and per-call setup cost more than txml's plain string building.
+
 Methodology and more numbers: `bench/README.md` and `research/`.
 
 ## How it's built

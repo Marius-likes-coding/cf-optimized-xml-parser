@@ -170,3 +170,27 @@ Locally, S5's criterion is met: the warm-up (~1 ms once) prevents recompiles (~1
   - **Indented:** the added cost tracks how much element-only content a document has. ooxml-cjk is almost all of it.
   - **Bytes, one-byte output:** `TextEncoder.encode` costs next to nothing.
   - **Bytes, two-byte output:** ooxml-cjk, and entities, whose character references decode to characters above U+00FF. Transcoding UTF-16 to UTF-8 adds 38–46%. This happens in native code. A byte writer in JavaScript would run in Ignition for the first calls, and is unlikely to beat it, so none was tried.
+
+## Against other serializers, and the CI gate (PR D)
+
+`bench:cold` total-100, 20 isolates, one call per request (2026-12-09). Each library serializes its own parser's tree, prepared untimed:
+
+| fixture | this serializer | txml | fast-xml-parser |
+|---|---:|---:|---:|
+| rss-ascii | **47** | 69 | 145 |
+| svg | **89** | 269 | 556 |
+| soap | **61** | 148 | 319 |
+| s3-ascii | **48** | 93 | 197 |
+| ooxml-ascii | **64** | 133 | 307 |
+| sitemap | **61** | 108 | 245 |
+| rss-small | 7.9 | **5.8** | 14.6 |
+
+- **~100 KB documents:** 1.5–3× faster than txml, which checks nothing, and 3–6× faster than fast-xml-parser.
+- **rss-small (3.5 KB):** txml is faster, about 50 µs per call after tier-up against 80 µs. At that size, fixed per-call work outweighs the writing: option handling, a `NAME_RE` test per distinct name per call (the name Set is emptied every call), and emptying the module state. This is a candidate for the optimization loop.
+
+`perf-local` now gates the serializer like the parser (bench/README.md, "Targets"):
+- compact on all 10 fixtures, cold and warm;
+- indented and bytes, cold on rss-ascii, svg and soap;
+- the retained output as information, which catches a lost flatten.
+
+`perf-remote` reports compact on rss-ascii, svg and soap.

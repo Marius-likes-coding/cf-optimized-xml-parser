@@ -1,17 +1,21 @@
 /**
- * Remote benchmark Worker, deployed nightly and timed from outside by scripts/bench-remote.mjs.
+ * Remote benchmark Worker (wrangler.toml), deployed by hand and timed from outside. The paired
+ * checks (scripts/bench-remote.mjs) deploy generated Workers of their own instead.
  *
- * GET /run?fixture=<name>&count=<n>   parse the fixture n times, then respond
+ * GET /run?fixture=<name>&count=<n>                parse the fixture n times, then respond
+ * GET /run?fixture=<name>&count=<n>&op=serialize   serialize its tree n times (the tree is
+ *                                                  parsed once per isolate, on the first request)
  * GET /health
  * GET /fixtures
  *
  * Deployed Workers never count JavaScript execution in performance.now() or Date.now():
  * the clock moves only by time spent waiting on I/O, even across a fetch (probed in
- * production, 2026-09-26). Nothing in here can time parse(), so the client times each
- * request and subtracts a count=0 request, which leaves the parse time.
+ * production, 2026-09-26). Nothing in here can time parse() or serialize(), so the client times
+ * each request and subtracts a count=0 request with the same op, which leaves their time.
  */
 import { FIXTURES, MATRIX } from "./bench-fixtures.js";
-import { parse } from "./index.js";
+import { parse, serialize } from "./index.js";
+import type { XmlDocument } from "./types.js";
 
 /** Sanity cap only; the client sizes `count` so each request stays well under the CPU limit. */
 const MAX_COUNT = 2 ** 20;
@@ -30,12 +34,16 @@ function fixture(name: string): string | undefined {
   return xml;
 }
 
-function parseOnce(xml: string): void {
-  try {
-    parse(xml);
-  } catch {
-    // placeholder parser throws; until it lands this measures call overhead
+/** Parsed once per isolate and fixture, so count=0 and count=n serialize requests match too. */
+const trees = new Map<string, XmlDocument>();
+
+function tree(name: string, xml: string): XmlDocument {
+  let document = trees.get(name);
+  if (document === undefined) {
+    document = parse(xml);
+    trees.set(name, document);
   }
+  return document;
 }
 
 export default {
@@ -43,7 +51,7 @@ export default {
     const url = new URL(request.url);
 
     if (url.pathname === "/health") {
-      return Response.json({ ok: true, version: "remote-bench-v3" });
+      return Response.json({ ok: true, version: "remote-bench-v4" });
     }
 
     if (url.pathname === "/fixtures") {
@@ -60,7 +68,15 @@ export default {
       if (!Number.isInteger(count) || count < 0 || count > MAX_COUNT) {
         return Response.json({ error: `count must be 0..${MAX_COUNT}` }, { status: 400 });
       }
-      for (let index = 0; index < count; index++) parseOnce(xml);
+      const op = url.searchParams.get("op") ?? "parse";
+      if (op === "serialize") {
+        const document = tree(name, xml);
+        let length = 0;
+        for (let index = 0; index < count; index++) length = serialize(document).length;
+        return Response.json({ fixture: name, bytes: xml.length, count, op, length });
+      }
+      if (op !== "parse") return Response.json({ error: `unknown op: ${op}` }, { status: 400 });
+      for (let index = 0; index < count; index++) parse(xml);
       return Response.json({ fixture: name, bytes: xml.length, count });
     }
 

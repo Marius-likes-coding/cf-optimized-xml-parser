@@ -11,9 +11,10 @@
  * Base and candidate always run in the same process or Worker, interleaved, so machine drift
  * and hardware differences hit both alike.
  */
+import { buildSync } from "esbuild";
 import { execFileSync } from "node:child_process";
 import { createHash } from "node:crypto";
-import { readFileSync, rmSync } from "node:fs";
+import { existsSync, readFileSync, rmSync } from "node:fs";
 import { createRequire } from "node:module";
 import { resolve } from "node:path";
 
@@ -63,7 +64,12 @@ export function prepareBase(ref) {
   rmSync(BASE_DIR, { recursive: true, force: true });
   git("worktree", "prune");
   git("worktree", "add", "--quiet", "--detach", BASE_DIR, sha);
-  return { ref, sha: sha.slice(0, 7), path: resolve(BASE_DIR, "src/index.ts") };
+  return {
+    ref,
+    sha: sha.slice(0, 7),
+    root: resolve(BASE_DIR),
+    path: resolve(BASE_DIR, "src/index.ts"),
+  };
 }
 
 /** The candidate is the working tree, including uncommitted changes. */
@@ -72,7 +78,60 @@ export function candidateInfo() {
   return {
     ref: "working tree",
     sha: git("rev-parse", "--short=7", "HEAD") + (dirty ? "+dirty" : ""),
+    root: resolve("."),
     path: resolve("src/index.ts"),
+  };
+}
+
+/**
+ * The targets a paired run measures (bench/gates.json `targets`), each with its fixtures: its own
+ * list or `defaultFixtures`, narrowed by FIXTURES and TARGETS (comma lists) when set.
+ */
+export function selectTargets(targets, defaultFixtures) {
+  const onlyFixtures = process.env.FIXTURES?.split(",");
+  const onlyTargets = process.env.TARGETS?.split(",");
+  return targets
+    .filter((target) => !onlyTargets || onlyTargets.includes(target.name))
+    .map((target) => ({
+      ...target,
+      fixtures: (target.fixtures ?? defaultFixtures).filter(
+        (fixture) => !onlyFixtures || onlyFixtures.includes(fixture),
+      ),
+    }))
+    .filter((target) => target.fixtures.length > 0);
+}
+
+/**
+ * Whether a module exists and exports `name`, read from esbuild's metafile: a base from before
+ * a target existed (no src/bench-serialize.ts, or no `indented` yet) can't be compared.
+ */
+export function hasExport(path, name) {
+  if (!existsSync(path)) return false;
+  const result = buildSync({
+    entryPoints: [path],
+    bundle: true,
+    write: false,
+    metafile: true,
+    format: "esm",
+    platform: "neutral",
+    logLevel: "silent",
+  });
+  return Object.values(result.metafile.outputs).some((output) => output.exports.includes(name));
+}
+
+/** A target's base and candidate variants, or a note saying why the base can't be measured. */
+export function targetVariants(target, base, candidate) {
+  const basePath = resolve(base.root, target.module);
+  if (!hasExport(basePath, target.export)) {
+    return {
+      note: `${target.name}: the base has no \`${target.module}\` export \`${target.export}\`, so it isn't measured (new in this change).`,
+    };
+  }
+  return {
+    variants: [
+      { key: "base", path: basePath, exportName: target.export },
+      { key: "cand", path: resolve(candidate.root, target.module), exportName: target.export },
+    ],
   };
 }
 

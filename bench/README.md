@@ -15,10 +15,29 @@ a **base** with a **candidate**:
 Two checks put base and candidate into **one bench Worker** and alternate between them, so
 machine drift and hardware differences hit both alike instead of being compared across runs.
 
-| check         | where                                                                                                 | metrics                                                                                                                                                       | gate                                           |
-| ------------- | ----------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------- | ---------------------------------------------- |
-| `perf-local`  | local workerd on 16 runners in parallel, each measuring every fixture (`SHARD=i/16 npm run bench:pr`) | cold: CPU of the first 100 parses in fresh isolates, 640 isolates per variant (rss-small 3,840); warm: time per parse after tier-up, 16 isolates; 10 fixtures | cold ≥ 3% (🟢 from 2%), warm ≥ 5% (🟢 from 3%) |
-| `perf-remote` | 4 real Cloudflare Workers (`npm run bench:pr:remote`)                                                 | warm: CPU per parse, from Cloudflare's own per-request CPU time; 5 fixtures. Pull requests: only with the `perf-remote` label; always on `main`, nightly      | report only                                    |
+**Targets.** Each check measures several targets (`targets` in `bench/gates.json`):
+
+| target               | what it times                                         | local                               | remote                  |
+| -------------------- | ----------------------------------------------------- | ----------------------------------- | ----------------------- |
+| `parse`              | `parse(xml)`                                          | cold, warm, memory; all 10 fixtures | 5 fixtures              |
+| `serialize`          | `serialize(tree)`, compact (`src/bench-serialize.ts`) | cold, warm, memory; all 10 fixtures | rss-ascii, svg and soap |
+| `serialize indented` | `serialize(tree, { indent: "  " })`                   | cold; rss-ascii, svg and soap       | none                    |
+| `serialize bytes`    | `serializeToBytes(tree)`                              | cold; rss-ascii, svg and soap       | none                    |
+
+Serializer targets get the tree from the module's `prepare()`: the fixture is parsed once per
+isolate, before the timed calls, so their rows time only the serializer. Every target has its
+own pair of bench Workers locally (the parse rows run exactly as before); remotely, all targets
+share the same Workers under their own variant keys, and each Worker also runs the serializer's
+`warmup()`. Serializer rows read `serialize: svg` in the tables, and the same thresholds apply.
+A target whose module or export doesn't exist in the base (a change that adds it) is skipped
+with a note. `TARGETS=parse` (or any comma list of names) narrows a local run, like `FIXTURES`.
+The memory row of a serializer target is the retained output string: it catches a result that
+stays a rope (2–4× its flat size) instead of being flattened.
+
+| check         | where                                                                                                 | metrics                                                                                                                                                             | gate                                           |
+| ------------- | ----------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ---------------------------------------------- |
+| `perf-local`  | local workerd on 16 runners in parallel, each measuring every fixture (`SHARD=i/16 npm run bench:pr`) | cold: CPU of the first 100 calls in fresh isolates, 640 isolates per variant (rss-small 3,840); warm: time per call after tier-up, 16 isolates; per target as above | cold ≥ 3% (🟢 from 2%), warm ≥ 5% (🟢 from 3%) |
+| `perf-remote` | 4 real Cloudflare Workers (`npm run bench:pr:remote`)                                                 | warm: CPU per call, from Cloudflare's own per-request CPU time; per target as above. Pull requests: only with the `perf-remote` label; always on `main`, nightly    | report only                                    |
 
 **What runs.** A first job (`scope`) compares the change with its base. If it touches nothing
 the benchmarks measure (`src/`, `scripts/`, `bench/gates.json`, `package.json`, the lockfile,
@@ -71,8 +90,8 @@ Nothing gated depends on something a deployed Worker can't have:
 3. **Only production V8 flags.** Gated local runs use exactly `PROD_FLAGS`
    (`scripts/v8-profiles.mjs`): settings Cloudflare's production embedder already applies
    (compilation on the request thread). No tier pinning, `--expose-gc`, traces or inspector.
-4. **Cold is production-shaped.** 100 separate requests to a fresh isolate, one parse each, not
-   100 parses in one request (loop iterations drive V8's tier-up differently).
+4. **Cold is production-shaped.** 100 separate requests to a fresh isolate, one call each, not
+   100 calls in one request (loop iterations drive V8's tier-up differently).
 5. **Remote samples are steady-state.** The Worker reports how many parses its isolate already
    ran; rounds that hit a cold isolate are re-sent.
 6. **Memory is lab-only.** Retained-tree size needs `--expose-gc` and the inspector, which a
@@ -375,3 +394,21 @@ flags, ms, lower is better). Details, memory and methodology: `research/spikes/m
 txml decodes no entities and checks almost nothing; fast-xml-parser runs in `preserveOrder` mode.
 These numbers come from the earlier `bench:cold` loop (100 parses in one request); the paired
 checks above use one parse per request.
+
+Serializer (2026-12-09): total CPU over the first 100 calls, one call per request, the tree
+prepared once per isolate (`npm run bench:cold src/bench-serialize.ts#compact,bench/compare/serializers.ts#txml,bench/compare/serializers.ts#fastXmlParser`).
+Design and measurements: `research/spikes/s6-serializer.md`.
+
+| fixture (~100 KB)  | this serializer |    txml | fast-xml-parser |
+| ------------------ | --------------: | ------: | --------------: |
+| rss-ascii          |          **47** |      69 |             145 |
+| svg                |          **89** |     269 |             556 |
+| soap               |          **61** |     148 |             319 |
+| s3-ascii           |          **48** |      93 |             197 |
+| ooxml-ascii        |          **64** |     133 |             307 |
+| sitemap            |          **61** |     108 |             245 |
+| rss-small (3.5 KB) |             7.9 | **5.8** |            14.6 |
+
+On rss-small, txml is faster: about 50 µs per call after tier-up against 80 µs. At that size
+the serializer's fixed per-call work (option handling, name checks, emptying its state) weighs
+more than the writing itself; a candidate for the optimization loop.

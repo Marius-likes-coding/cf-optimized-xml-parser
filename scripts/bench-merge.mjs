@@ -1,12 +1,12 @@
 #!/usr/bin/env node
 /**
  * Merges the reports of the CI shards (`SHARD=i/n npm run bench:pr`, one per runner) into one
- * bench/results/perf-local.json. Every shard measures every fixture, base and candidate paired on
- * the same runner, so each row is recomputed from all runners: cold as a t-interval over runners
- * (each runner's mean batch log ratio), warm over all runners' isolates. Differences between
- * machines (GitHub assigns several CPU models) are inside the intervals instead of deciding a
- * row through the one machine it happened to run on. The last column splits the change by CPU
- * vendor.
+ * bench/results/perf-local.json. Every shard measures every target and fixture, base and
+ * candidate paired on the same runner, so each row (one per target and fixture) is recomputed
+ * from all runners: cold as a t-interval over runners (each runner's mean batch log ratio), warm
+ * over all runners' isolates. Differences between machines (GitHub assigns several CPU models)
+ * are inside the intervals instead of deciding a row through the one machine it happened to run
+ * on. The last column splits the change by CPU vendor.
  *
  * Usage: node scripts/bench-merge.mjs <shard report.json>...
  * Prints markdown (also to $GITHUB_STEP_SUMMARY). Exits 1 on a gated regression (unless
@@ -21,6 +21,7 @@ import {
   GATES,
   mean,
   renderReport,
+  targetOf,
   vendorOf,
   warmRow,
 } from "./bench-stats.mjs";
@@ -46,6 +47,7 @@ for (const shard of shards) {
 }
 
 const metricOrder = ["total-100", "warm", "memory"];
+const targetOrder = GATES.local.targets.map((target) => target.name);
 const fixtureOrder = GATES.local.fixtures;
 const rank = (value, order) => (order.includes(value) ? order.indexOf(value) : order.length);
 const pct = (value) => `${value >= 0 ? "+" : ""}${value.toFixed(1)}%`;
@@ -63,17 +65,29 @@ function byVendor(entries) {
 }
 
 const rows = [];
-const fixtures = [...new Set(shards.flatMap((shard) => shard.fixtures))];
-for (const fixture of fixtures) {
-  const cold = shards
+// Every (target, fixture) pair any shard measured, e.g. ["serialize", "svg"].
+const pairs = [
+  ...new Map(
+    shards
+      .flatMap((shard) => shard.rows)
+      .map((r) => [`${targetOf(r)}\u0000${r.fixture}`, [targetOf(r), r.fixture]]),
+  ).values(),
+];
+const rowsOf = (metric, target, fixture) =>
+  shards
     .map((shard) => ({
       shard,
-      row: shard.rows.find((r) => r.metric === "total-100" && r.fixture === fixture),
+      row: shard.rows.find(
+        (r) => r.metric === metric && targetOf(r) === target && r.fixture === fixture,
+      ),
     }))
     .filter(({ row }) => row?.raw);
+for (const [target, fixture] of pairs) {
+  const cold = rowsOf("total-100", target, fixture);
   if (cold.length > 0) {
     const units = cold.map(({ row }) => row.raw.batches);
     rows.push({
+      target,
       ...coldRow({
         fixture,
         units,
@@ -90,16 +104,12 @@ for (const fixture of fixtures) {
       detailLabel: "by CPU vendor (runners)",
     });
   }
-  const warm = shards
-    .map((shard) => ({
-      shard,
-      row: shard.rows.find((r) => r.metric === "warm" && r.fixture === fixture),
-    }))
-    .filter(({ row }) => row?.raw);
+  const warm = rowsOf("warm", target, fixture);
   if (warm.length > 0) {
     const perIsolate = warm.flatMap(({ row }) => row.raw.perIsolate);
     const merged = warmRow({ fixture, perIsolate, gates: GATES.local, timing: warm[0].row.timing });
     rows.push({
+      target,
       ...merged,
       detail: byVendor(
         warm.map(({ shard, row }) => ({
@@ -113,13 +123,16 @@ for (const fixture of fixtures) {
   }
   rows.push(
     ...shards.flatMap((shard) =>
-      shard.rows.filter((r) => r.metric === "memory" && r.fixture === fixture),
+      shard.rows.filter(
+        (r) => r.metric === "memory" && targetOf(r) === target && r.fixture === fixture,
+      ),
     ),
   );
 }
 rows.sort(
   (a, b) =>
     rank(a.metric, metricOrder) - rank(b.metric, metricOrder) ||
+    rank(targetOf(a), targetOrder) - rank(targetOf(b), targetOrder) ||
     rank(a.fixture, fixtureOrder) - rank(b.fixture, fixtureOrder),
 );
 confirmColdWins(rows);
@@ -141,11 +154,14 @@ const report = finalize({
     affinity,
     bundleHash,
   })),
-  fixtures,
+  fixtures: [...new Set(pairs.map(([, fixture]) => fixture))],
   cpu: cpus.join(" | "),
   rows,
   notes: [
     ...problems,
+    ...new Set(
+      shards.flatMap((shard) => shard.notes ?? []).filter((note) => !note.startsWith("Shard ")),
+    ),
     `Measured on ${shards.length} runner${shards.length === 1 ? "" : "s"} in parallel (${vendors}), every fixture on every runner, base and candidate paired on each: ${cpus.join("; ")}.`,
   ],
 });

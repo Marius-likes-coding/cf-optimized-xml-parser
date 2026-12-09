@@ -306,6 +306,15 @@ export function warmRow({ fixture, perIsolate, gates, timing, detail }) {
   };
 }
 
+/**
+ * What a row measures (bench/gates.json `targets`): "parse", "serialize", … Reports from before
+ * targets existed have parse rows only.
+ */
+export const targetOf = (row) => row.target ?? "parse";
+/** A row's name in reports: the fixture for parse rows, "serialize: svg" for the others. */
+export const rowLabel = (row) =>
+  targetOf(row) === "parse" ? row.fixture : `${targetOf(row)}: ${row.fixture}`;
+
 /** "AMD", "Intel" or "other", from a CPU model string. */
 export const vendorOf = (cpu = "") =>
   /\bamd\b/i.test(cpu) ? "AMD" : /\bintel\b/i.test(cpu) ? "Intel" : "other";
@@ -322,7 +331,9 @@ export function confirmColdWins(rows) {
     if (r.metric !== "total-100" || r.status !== "faster" || r.changePct <= -r.thresholdPct) {
       continue;
     }
-    const warm = rows.find((w) => w.metric === "warm" && w.fixture === r.fixture);
+    const warm = rows.find(
+      (w) => w.metric === "warm" && w.fixture === r.fixture && targetOf(w) === targetOf(r),
+    );
     if (!(warm?.highPct < 0)) r.status = "same";
   }
   return rows;
@@ -345,10 +356,11 @@ const fmt = (value, unit) =>
 const pct = (value) => `${value >= 0 ? "+" : ""}${value.toFixed(1)}%`;
 
 const METRIC_TITLES = {
-  "total-100": "Cold: total of the first 100 parses in a fresh isolate (one parse per request)",
-  warm: "Warm: time per parse after tier-up (several isolates, both copy orders, random order)",
-  memory: "Retained tree (lab measurement, not gated)",
-  "remote-warm": "Warm: CPU per parse on Cloudflare (tail cpuTime, several fresh Workers)",
+  "total-100": "Cold: total of the first 100 calls in a fresh isolate (one call per request)",
+  warm: "Warm: time per call after tier-up (several isolates, both copy orders, random order)",
+  memory:
+    "Retained result: the tree for parse, the output for serialize (lab measurement, not gated)",
+  "remote-warm": "Warm: CPU per call on Cloudflare (tail cpuTime, several fresh Workers)",
 };
 
 /** Markdown for one report (local or remote). */
@@ -388,7 +400,7 @@ export function renderReport(report) {
       const ci = r.lowPct === undefined ? "" : `${pct(r.lowPct)} … ${pct(r.highPct)}`;
       const status = r.lowPct === undefined ? "" : STATUS[r.status];
       lines.push(
-        `| ${r.fixture} | ${fmt(r.base, r.unit)} | ${fmt(r.cand, r.unit)} | ${pct(r.changePct)} | ${ci} | ${status} |${detail ? ` ${r.detail ?? ""} |` : ""}`,
+        `| ${rowLabel(r)} | ${fmt(r.base, r.unit)} | ${fmt(r.cand, r.unit)} | ${pct(r.changePct)} | ${ci} | ${status} |${detail ? ` ${r.detail ?? ""} |` : ""}`,
       );
     }
   }
