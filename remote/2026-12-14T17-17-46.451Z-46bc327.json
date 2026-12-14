@@ -1,0 +1,355 @@
+{
+  "kind": "remote",
+  "timestamp": "2026-12-14T17:14:22.369Z",
+  "base": {
+    "ref": "v2.2.0",
+    "sha": "f02faa2",
+    "root": "/home/runner/work/cf-optimized-xml-parser/cf-optimized-xml-parser/.bench/base",
+    "path": "/home/runner/work/cf-optimized-xml-parser/cf-optimized-xml-parser/.bench/base/src/index.ts"
+  },
+  "candidate": {
+    "ref": "working tree",
+    "sha": "46bc327",
+    "root": "/home/runner/work/cf-optimized-xml-parser/cf-optimized-xml-parser",
+    "path": "/home/runner/work/cf-optimized-xml-parser/cf-optimized-xml-parser/src/index.ts"
+  },
+  "bundleHash": "a18097a29656, 6f03368513d2",
+  "worker": "cfxp-bench-49342951145-1-w0…w3",
+  "compatibilityDate": "2026-08-01",
+  "paceMs": 1050,
+  "rows": [
+    {
+      "target": "parse",
+      "metric": "remote-warm",
+      "fixture": "rss-ascii",
+      "unit": "µs",
+      "base": 363.4259259259259,
+      "cand": 342.5925925925926,
+      "changePct": -5.730338496913401,
+      "lowPct": -23.21629975264683,
+      "highPct": 17.90588263971127,
+      "thresholdPct": 10,
+      "gated": false,
+      "status": "same",
+      "detail": "-23 / -2 / +7 / -2",
+      "workers": [
+        {
+          "count": 18,
+          "rounds": 15,
+          "sent": 15
+        },
+        {
+          "count": 12,
+          "rounds": 15,
+          "sent": 15
+        },
+        {
+          "count": 18,
+          "rounds": 15,
+          "sent": 15
+        },
+        {
+          "count": 18,
+          "rounds": 15,
+          "sent": 15
+        }
+      ],
+      "shape": {
+        "length": 113798,
+        "twoByte": false
+      }
+    },
+    {
+      "target": "parse",
+      "metric": "remote-warm",
+      "fixture": "svg",
+      "unit": "µs",
+      "base": 880.7870370370371,
+      "cand": 795.9104938271605,
+      "changePct": -11.299465042365009,
+      "lowPct": -26.293980719564637,
+      "highPct": 7.6053416180203115,
+      "thresholdPct": 10,
+      "gated": false,
+      "status": "same",
+      "detail": "-27 / +0 / -8 / -8",
+      "workers": [
+        {
+          "count": 12,
+          "rounds": 15,
+          "sent": 16
+        },
+        {
+          "count": 4,
+          "rounds": 15,
+          "sent": 15
+        },
+        {
+          "count": 9,
+          "rounds": 15,
+          "sent": 15
+        },
+        {
+          "count": 8,
+          "rounds": 15,
+          "sent": 15
+        }
+      ],
+      "shape": {
+        "length": 135212,
+        "twoByte": false
+      }
+    },
+    {
+      "target": "parse",
+      "metric": "remote-warm",
+      "fixture": "soap",
+      "unit": "µs",
+      "base": 611.8551587301588,
+      "cand": 564.7321428571428,
+      "changePct": -9.000535069452397,
+      "lowPct": -28.565068048432472,
+      "highPct": 13.621882619238491,
+      "thresholdPct": 10,
+      "gated": false,
+      "status": "same",
+      "detail": "-30 / +6 / +6 / -13",
+      "workers": [
+        {
+          "count": 14,
+          "rounds": 15,
+          "sent": 15
+        },
+        {
+          "count": 8,
+          "rounds": 15,
+          "sent": 15
+        },
+        {
+          "count": 14,
+          "rounds": 15,
+          "sent": 15
+        },
+        {
+          "count": 14,
+          "rounds": 15,
+          "sent": 15
+        }
+      ],
+      "shape": {
+        "length": 107370,
+        "twoByte": false
+      }
+    },
+    {
+      "target": "parse",
+      "metric": "remote-warm",
+      "fixture": "s3-ascii",
+      "unit": "µs",
+      "base": 492.62663398692814,
+      "cand": 448.5906862745098,
+      "changePct": -10.094304455716607,
+      "lowPct": -27.75482824666131,
+      "highPct": 6.181451322425802,
+      "thresholdPct": 10,
+      "gated": false,
+      "status": "same",
+      "detail": "-29 / -2 / -2 / -5",
+      "workers": [
+        {
+          "count": 17,
+          "rounds": 15,
+          "sent": 15
+        },
+        {
+          "count": 10,
+          "rounds": 15,
+          "sent": 15
+        },
+        {
+          "count": 16,
+          "rounds": 15,
+          "sent": 15
+        },
+        {
+          "count": 16,
+          "rounds": 15,
+          "sent": 15
+        }
+      ],
+      "shape": {
+        "length": 101228,
+        "twoByte": false
+      }
+    },
+    {
+      "target": "parse",
+      "metric": "remote-warm",
+      "fixture": "ooxml-ascii",
+      "unit": "µs",
+      "base": 758.9699074074074,
+      "cand": 673.3217592592592,
+      "changePct": -12.416692899591297,
+      "lowPct": -35.15016419947064,
+      "highPct": 10.29718590436004,
+      "thresholdPct": 10,
+      "gated": false,
+      "status": "same",
+      "detail": "-38 / -7 / +0 / +3",
+      "workers": [
+        {
+          "count": 12,
+          "rounds": 15,
+          "sent": 17
+        },
+        {
+          "count": 6,
+          "rounds": 15,
+          "sent": 15
+        },
+        {
+          "count": 12,
+          "rounds": 15,
+          "sent": 15
+        },
+        {
+          "count": 12,
+          "rounds": 15,
+          "sent": 15
+        }
+      ],
+      "shape": {
+        "length": 86940,
+        "twoByte": false
+      }
+    },
+    {
+      "target": "serialize",
+      "metric": "remote-warm",
+      "fixture": "rss-ascii",
+      "unit": "µs",
+      "base": 553.2407407407408,
+      "cand": 499.22839506172835,
+      "changePct": -10.169219841205567,
+      "lowPct": -27.274757647459968,
+      "highPct": 13.89287210084056,
+      "thresholdPct": 10,
+      "gated": false,
+      "status": "same",
+      "detail": "-18 / -2 / -9 / -11",
+      "workers": [
+        {
+          "count": 12,
+          "rounds": 15,
+          "sent": 15
+        },
+        {
+          "count": 9,
+          "rounds": 15,
+          "sent": 15
+        },
+        {
+          "count": 12,
+          "rounds": 15,
+          "sent": 15
+        },
+        {
+          "count": 12,
+          "rounds": 15,
+          "sent": 15
+        }
+      ],
+      "shape": {
+        "length": 113798,
+        "twoByte": false
+      }
+    },
+    {
+      "target": "serialize",
+      "metric": "remote-warm",
+      "fixture": "svg",
+      "unit": "µs",
+      "base": 1184.3171296296296,
+      "cand": 1119.5023148148148,
+      "changePct": -4.601039220655534,
+      "lowPct": -27.656882622307588,
+      "highPct": 23.172379167089364,
+      "thresholdPct": 10,
+      "gated": false,
+      "status": "same",
+      "detail": "-26 / +16 / +7 / -9",
+      "workers": [
+        {
+          "count": 4,
+          "rounds": 15,
+          "sent": 16
+        },
+        {
+          "count": 4,
+          "rounds": 15,
+          "sent": 15
+        },
+        {
+          "count": 6,
+          "rounds": 15,
+          "sent": 15
+        },
+        {
+          "count": 4,
+          "rounds": 15,
+          "sent": 15
+        }
+      ],
+      "shape": {
+        "length": 135212,
+        "twoByte": false
+      }
+    },
+    {
+      "target": "serialize",
+      "metric": "remote-warm",
+      "fixture": "soap",
+      "unit": "µs",
+      "base": 640.3769841269841,
+      "cand": 635.9126984126983,
+      "changePct": -0.10751813808351773,
+      "lowPct": -24.60035545430035,
+      "highPct": 30.98392435600421,
+      "thresholdPct": 10,
+      "gated": false,
+      "status": "same",
+      "detail": "-6 / -21 / +32 / +2",
+      "workers": [
+        {
+          "count": 14,
+          "rounds": 15,
+          "sent": 15
+        },
+        {
+          "count": 8,
+          "rounds": 15,
+          "sent": 15
+        },
+        {
+          "count": 12,
+          "rounds": 15,
+          "sent": 15
+        },
+        {
+          "count": 12,
+          "rounds": 15,
+          "sent": 15
+        }
+      ],
+      "shape": {
+        "length": 107370,
+        "twoByte": false
+      }
+    }
+  ],
+  "notes": [
+    "Report only: on Cloudflare, identical parser copies in one isolate differ by up to ~35% depending on the isolate's history, so 4 fresh Workers (both copy orders) are combined; \"per Worker\" shows each Worker's change in %."
+  ],
+  "accepted": false,
+  "regressions": 0
+}
